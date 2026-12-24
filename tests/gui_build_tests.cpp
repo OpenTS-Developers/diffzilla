@@ -1079,6 +1079,82 @@ class GuiBuildTests : public QObject
         QVERIFY(!QFileInfo::exists(marker));
     }
   private slots:
+    void a_build_that_writes_a_watched_file_does_not_repeat_without_end_data()
+    {
+        QTest::addColumn<QString>("command");
+        QTest::addColumn<int>("builds");
+        QTest::addColumn<bool>("stops");
+        QTest::newRow("same content") << "echo int one;> gen.h" << 1 << false;
+        QTest::newRow("touched source") << "copy /b u.cpp+,, >nul" << 1 << false;
+        QTest::newRow("deleted and written again") << "del gen.h & echo int one;> gen.h" << 1 << false;
+        QTest::newRow("same content, failing build") << "echo int one;> gen.h& exit 3" << 1 << false;
+        QTest::newRow("changing content") << "echo //%TIME%>> gen.h" << 4 << true;
+        QTest::newRow("changing content, failing build") << "echo //%TIME%>> gen.h& exit 3" << 4 << true;
+    }
+    void a_build_that_writes_a_watched_file_does_not_repeat_without_end()
+    {
+        QFETCH(QString, command);
+        QFETCH(int, builds);
+        QFETCH(bool, stops);
+        QTemporaryDir directory;
+        const auto write = [&](const QString& name, const QByteArray& text) {
+            QFile file(directory.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(text);
+        };
+        write("u.cpp", "#include \"gen.h\"\n");
+        write("gen.h", "int one;\r\n");
+        const auto line = bytes(command);
+        Workspace project(settings("[build]\nobject_command=" + toml(line) + "\n[units.u]\nsource_path='u.cpp'\n"),
+                          object_u(), [] { return true; }, directory.path());
+        approve(project.root, "object_command", line);
+        auto* toggle = project.find<QCheckBox>("buildOnSourceChange");
+        toggle->setChecked(true);
+        QTRY_VERIFY_WITH_TIMEOUT(project.panel->watching_sources(), 15000);
+        QSignalSpy finished(project.panel.get(), &BuildPanel::finished);
+        write("u.cpp", "#include \"gen.h\"\nint edited;\n");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), builds, 40000);
+        if (stops) {
+            QTRY_VERIFY_WITH_TIMEOUT(!toggle->isChecked(), 15000);
+            QCOMPARE(project.status(), QString("Build when a source file changes stopped: every build changes gen.h again."));
+        }
+        QTest::qWait(3000);
+        QCOMPARE(finished.count(), builds);
+        QCOMPARE(project.panel->watching_sources(), !stops);
+        if (stops)
+            return;
+        // An edit still starts a build.
+        write("u.cpp", "#include \"gen.h\"\nint edited_again;\n");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), builds + 1, 15000);
+    }
+    void an_edit_during_an_automatic_build_starts_one_more_build()
+    {
+        QTemporaryDir directory;
+        const auto write = [&](const QString& name, const QByteArray& text) {
+            QFile file(directory.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(text);
+        };
+        write("u.cpp", "#include \"gen.h\"\n");
+        write("gen.h", "int one;\r\n");
+        const std::string line = "echo int one;> gen.h& ping -n 3 127.0.0.1 >nul";
+        Workspace project(settings("[build]\nobject_command=" + toml(line) + "\n[units.u]\nsource_path='u.cpp'\n"),
+                          object_u(), [] { return true; }, directory.path());
+        approve(project.root, "object_command", line);
+        project.find<QCheckBox>("buildOnSourceChange")->setChecked(true);
+        QTRY_VERIFY_WITH_TIMEOUT(project.panel->watching_sources(), 15000);
+        QSignalSpy finished(project.panel.get(), &BuildPanel::finished);
+        write("u.cpp", "#include \"gen.h\"\nint edited;\n");
+        QTRY_VERIFY_WITH_TIMEOUT(project.panel->running(), 15000);
+        QTest::qWait(500);
+        QVERIFY(project.panel->running());
+        write("u.cpp", "#include \"gen.h\"\nint edited_during_the_build;\n");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 25000);
+        QVERIFY(project.find<QPlainTextEdit>("diffBuildOutput")->toPlainText().contains("Started by a change to u.cpp."));
+        QTest::qWait(3000);
+        QCOMPARE(finished.count(), 2);
+        QVERIFY(project.panel->watching_sources() && !project.panel->running());
+    }
     void a_changed_command_stops_the_watch_without_asking()
     {
         QTemporaryDir directory;

@@ -4,13 +4,17 @@
 #include "build_gate.hpp"
 #include "build_setup.hpp"
 #include "build_setup_window.hpp"
+#include "include_scan.hpp"
 #include "gui/build_diagnostics.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include <QPointer>
 #include <QWidget>
+#include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <thread>
 class QAction;
 class QCheckBox;
@@ -186,5 +190,14 @@ class BuildPanel final : public QWidget
     std::uint64_t source_generation_ = 0;
     std::vector<std::filesystem::path> source_changes_;
     bool source_untrusted_ = false, source_rebuild_after_ = false;
+    // Changes by include_scan_key that arrived while no build was running.
+    std::set<std::string> source_outside_;
+    bool source_untrusted_outside_ = false;
+    // What each watched file contained when the last automatic build started, or when it was first scanned.
+    std::map<std::string, detail::FileContent> source_contents_;
+    // Automatic builds in a row that only the build before each one caused, and the files that all of them changed.
+    int source_repeats_ = 0;
+    std::set<std::string> source_repeat_files_;
+    std::filesystem::file_time_type build_started_{}, build_ended_{};
 };
 } // namespace diffzilla::gui

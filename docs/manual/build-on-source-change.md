@@ -23,6 +23,8 @@ The scan also counts includes inside `#if` blocks and block comments, so a few e
 
 The panel waits until the watched folders have been quiet for 750 ms, then runs the command the usual way. Other files in those folders start nothing, including the objects and PDBs the build itself writes. If a build is already running, the change waits and the command runs again when that build exits. After each build the panel scans the includes again.
 
+A file that is saved without a change starts nothing. This also covers a build that writes one of its own headers again with the same text.
+
 In two cases the trigger does something else:
 
 - **An `#include` uses a macro.** Some inputs are then unknown, and the status says so. A changed C or C++ file that no object reads still runs the command, and the output notes that the change may not affect it.
@@ -31,6 +33,8 @@ In two cases the trigger does something else:
 ## When the trigger stops
 
 The trigger stops when the command, the open object, its paths or its approval change, when the source paths or the source root in the project settings change, and when you forget approvals. Other mapping edits don't stop it. A change made while the mapping is busy runs once the mapping is ready again.
+
+It also stops when every build changes a watched file, such as a header with a build number or the time. After three builds in a row that only the build before them caused, the status gives the file. Write that file only when its text changes, or build with **Build**.
 
 It watches up to 256 folders. Links and other aliases aren't resolved, so a file you edit through another spelling of its path isn't seen. The [source-change trigger rules](../reference/build-commands.md#source-change-trigger) list the limits.
 

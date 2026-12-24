@@ -68,7 +68,7 @@
 - The same applies when an object is deleted without a build, is still being written, or cannot be read. The Project page, the Object page and the tree go on showing the object's last scores, marked out of date.
 - While an object is missing, the project totals follow every other object and include the missing one's last scores. **F5** removes a missing object, except the one whose diff is open and those the last failed build deleted.
 - An object that is rewritten several times in quick succession no longer crashes diffzilla or leaves the page on an old comparison.
-- **Build when a source file changes** no longer turns itself off after a new comparison of the open object.
+- **Build when a source file changes** no longer turns itself off after a new comparison of the open object. It no longer starts a build for a file that was written again with the same content, and it stops when three builds in a row change the same watched file.
 - When a good build moves the open function to another object, the banner offers to open it there.
 - A failed build of the open object is reported in one banner with the first error. The **build failed** chip is gone.
 - The list of symbols to pair with now opens only when your object was read whole and does not have the function.

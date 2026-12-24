@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -23,6 +24,14 @@ CompileSearch compile_search(const std::vector<std::string>& arguments, const st
                              std::optional<std::string_view> include);
 // The case-folded, lexically normal key two spellings of one path share.
 std::string include_scan_key(const std::filesystem::path&);
+// What a file contained when it was read, to tell a real change from a file written again unchanged.
+struct FileContent {
+    bool exists = false;
+    std::uint64_t size = 0, hash = 0;
+    bool operator==(const FileContent&) const = default;
+};
+// Nothing when the file exists and cannot be read, or is over 64 MiB.
+std::optional<FileContent> read_file_content(const std::filesystem::path&);
 struct IncludeClosure {
     // Every file found, in discovery order, without the source itself.
     std::vector<std::filesystem::path> files;
@@ -46,8 +55,11 @@ class IncludeScanCache
   public:
     bool exists(const std::filesystem::path&);
     const IncludeDirectives& read(const std::filesystem::path&, std::size_t& scanned);
+    // By include_scan_key, for every file read.
+    const std::map<std::string, FileContent>& contents() const { return contents_; }
 
   private:
+    std::map<std::string, FileContent> contents_;
     std::map<std::string, IncludeDirectives> files_;
     std::map<std::string, bool> exists_;
 };

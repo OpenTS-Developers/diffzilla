@@ -31,6 +31,8 @@ struct SourceWatchIndex {
     std::vector<Unit> units;
     // Existing directories holding an input or a shadow, for a watcher.
     std::vector<std::filesystem::path> directories;
+    // What each file contained when it was scanned, by include_scan_key.
+    std::map<std::string, detail::FileContent> contents;
     // Distinct files read; a header shared by many units is read once.
     std::size_t scanned_files = 0;
 };

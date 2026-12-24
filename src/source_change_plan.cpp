@@ -68,6 +68,7 @@ SourceWatchIndex index_source_watch(const std::vector<SourceWatchUnit>& units, s
         }
         out.units.push_back(std::move(row));
     }
+    out.contents = cache.contents();
     return out;
 }
 SourceChangePlan plan_source_changes(const SourceWatchIndex& index, const std::vector<std::filesystem::path>& changed)

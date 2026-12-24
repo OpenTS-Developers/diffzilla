@@ -58,6 +58,27 @@ std::string include_scan_key(const std::filesystem::path& path)
     std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return text;
 }
+namespace
+{
+FileContent file_content(std::string_view text)
+{
+    return {true, text.size(), std::hash<std::string_view>{}(text)};
+}
+} // namespace
+std::optional<FileContent> read_file_content(const std::filesystem::path& file)
+{
+    std::error_code error;
+    const auto status = std::filesystem::status(file, error);
+    if (status.type() == std::filesystem::file_type::not_found) return FileContent{};
+    if (!std::filesystem::is_regular_file(status)) return std::nullopt;
+    const auto size = std::filesystem::file_size(file, error);
+    if (error || size > 64u * 1024 * 1024) return std::nullopt;
+    std::ifstream input(file, std::ios::binary);
+    if (!input) return std::nullopt;
+    const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (input.bad()) return std::nullopt;
+    return file_content(text);
+}
 bool IncludeScanCache::exists(const std::filesystem::path& path)
 {
     auto key = include_scan_key(path);
@@ -79,6 +100,7 @@ const IncludeDirectives& IncludeScanCache::read(const std::filesystem::path& fil
         throw std::runtime_error("The include scan met a file over 64 MiB: " + file.string());
     std::ifstream input(file, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (input.is_open()) contents_.insert_or_assign(key, file_content(text));
     IncludeDirectives out;
     for (std::size_t begin = 0; begin < text.size();) {
         auto end = text.find('\n', begin);
