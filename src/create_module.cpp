@@ -1898,6 +1898,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     : reason=="no-pair" ? "has no pair. Pair it with its original symbol and compare again"
                     : reason=="in-several-objects" && s.shared_static ? "is a static in several objects. Give it an allocation in the module of its object"
                     : reason=="in-several-objects" ? "is in several objects. Remove the stale object or choose the object that should own it"
+                    : reason=="initializer-unproven" ? "is the static initializer of an object, and nothing shows that it is the one of this object. Name the function that follows it in the object, or give it an allocation in the module of its object"
                     : unrecorded_tables() ? "has jump tables in front of it that the mapping does not record yet. Record them with symbol-leads and compare again before creating its module"
                     : "could not be compared to the end. Compare it again before creating its module";
                 leave_symbol(object,s.definition,{{"name",s.object_name},{"symbol",s.symbol},{"code",reason},{"reason",reason},
@@ -1928,6 +1929,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             }
             if(s.shared_static && another_module_uses(object,s)) {leave("in-several-objects");continue;}
             if((original.kind==SymbolKind::Function)!=s.code || (s.code && s.storage!=Storage::Code)) {leave("kind-differs");continue;}
+            if(s.state=="incomplete" && !s.complete && detail::static_initializer_name(original.name)) {leave("initializer-unproven");continue;}
             if(!s.captured || !s.complete || !s.size) {leave("discovery-limited");continue;}
             const auto discovery = s.code ? named_index->discover(image, s.entry(), control) : nullptr;
             if(discovery && discovery->limited) {leave("discovery-limited");continue;}

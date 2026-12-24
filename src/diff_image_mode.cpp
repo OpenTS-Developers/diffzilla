@@ -606,6 +606,8 @@ constexpr std::string_view static_against_external =
     "Your definition with this name is a static, and the mapping's is external, so the name alone does not pair them";
 constexpr std::string_view initializer_without_place =
     "Every object can have a static initializer, and nothing shows yet which one in the original is this object's";
+constexpr std::string_view initializer_unproven =
+    "The startup code of the original runs this function, but nothing shows yet that it is the static initializer of this object, so the result doesn't count";
 constexpr std::string_view external_against_static =
     "Your definition with this name is external, and the mapping's is a static, so the name alone does not pair them";
 struct Pairing {
@@ -618,6 +620,8 @@ struct Pairing {
     bool external_static_conflict = false;
     // Why a symbol with this name in the mapping is no candidate.
     std::string_view name_refused = {};
+    // Why the candidate can be the wrong one. The row is then incomplete, and nothing is derived from it.
+    std::string_view unproven = {};
 };
 // Where each module's object is, as a key: read from the modules, units, settings, project folder and working folder.
 struct PairingObjects {
@@ -747,17 +751,15 @@ class ImagePairing
                 emissions_.emplace(std::pair{std::string_view(emission.unit_id), std::string_view(member->second->name)}, &emission);
         }
     }
-    // Which static initializer of the original is that of an object. `count` is how many of your objects have one.
-    void place_initializers(std::unordered_map<const Object*, std::uint32_t> places, std::size_t count)
-    {
-        initializers_ = std::move(places);
-        initializer_count_ = count;
-    }
-    // The place, or -1, and whether another object can have one too. It is a part of what a kept scan depends on.
+    // Which static initializer of the original is that of an object, and whether that is proven.
+    using InitializerPlaces = std::unordered_map<const Object*, std::pair<std::uint32_t, bool>>;
+    void place_initializers(InitializerPlaces places) { initializers_ = std::move(places); }
+    // The place, or -1, and whether it is proven. It is a part of what a kept scan depends on.
     std::pair<std::int64_t, bool> initializer_place(const Object& object) const
     {
         const auto placed = initializers_.find(&object);
-        return {placed == initializers_.end() ? -1 : std::int64_t{placed->second}, initializer_count_ > 1};
+        if (placed == initializers_.end()) return {-1, false};
+        return {placed->second.first, placed->second.second};
     }
     bool eligible(const ProjectSymbol& symbol) const { return ownership_.eligible(symbol); }
     bool eligible_name(std::string_view name) const { return ownership_.eligible(name); }
@@ -856,11 +858,11 @@ class ImagePairing
             std::vector<const ProjectSymbol*> own;
             for (const auto* c : candidates)
                 if (const auto module = module_of(c->contribution_id); !module.empty() && module == input.unit_module) own.push_back(c);
-            if (own.empty() && placed != initializers_.end())
-                for (const auto* c : candidates) if (ownership_.eligible(*c) && c->rva->value == placed->second) own.push_back(c);
             if (!own.empty()) return Pairing{std::move(own), rule, nullptr};
-            const bool unowned = std::ranges::any_of(candidates, [&](const auto* c) { return ownership_.eligible(*c); });
-            if (unowned && (placed != initializers_.end() || initializer_count_ > 1)) {
+            if (placed != initializers_.end())
+                for (const auto* c : candidates) if (ownership_.eligible(*c) && c->rva->value == placed->second.first) own.push_back(c);
+            if (!own.empty()) return Pairing{std::move(own), rule, nullptr, nullptr, {}, false, {}, placed->second.second ? std::string_view{} : initializer_unproven};
+            if (std::ranges::any_of(candidates, [&](const auto* c) { return ownership_.eligible(*c); })) {
                 Pairing none{{}, rule, nullptr};
                 if (placed == initializers_.end()) none.name_refused = initializer_without_place;
                 return none;
@@ -978,8 +980,7 @@ class ImagePairing
     std::unordered_multimap<std::string_view, const ProjectSymbol*> by_name_, aliases_;
     std::unordered_set<std::string_view> static_names_;
     std::shared_ptr<const PairingObjects> objects_;
-    std::unordered_map<const Object*, std::uint32_t> initializers_;
-    std::size_t initializer_count_ = 0;
+    InitializerPlaces initializers_;
     std::map<std::pair<std::string_view, std::string_view>, const DiffPair*> manual_pairs_;
     std::map<std::pair<std::string_view, std::string_view>, const FoldEmission*> emissions_;
     std::unordered_map<std::string_view, const FoldGroup*> fold_groups_;
@@ -2652,12 +2653,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (const auto profile = toolchain_profile(model.toolchain()); profile.names == NameScheme::Watcom) {
         std::vector<StartupObject> objects;
         for (const auto& input : inputs) objects.push_back({input.evicted ? input.startup : startup_code(input.object, profile, control), &input.object});
-        const bool complete = options.rebuilt_root && !rejected_count && !captured_inputs->selected_only && captured_inputs->not_compared.empty()
-            && captured_inputs->writing.empty() && std::ranges::none_of(inputs, &Input::names_evicted);
-        initializers = startup_places(model, image, objects, complete, control);
-        std::unordered_map<const Object*, std::uint32_t> places;
-        for (const auto& place : initializers) places.emplace(&inputs[place.object].object, place.rva);
-        pairings.place_initializers(std::move(places), static_cast<std::size_t>(std::ranges::count_if(objects, [](const auto& object) { return object.code != nullptr; })));
+        initializers = startup_places(model, image, objects, control);
+        ImagePairing::InitializerPlaces places;
+        for (const auto& place : initializers) places.emplace(&inputs[place.object].object, std::pair{place.rva, place.proven});
+        pairings.place_initializers(std::move(places));
     }
     setup_part("detail edit library members");
     std::shared_ptr<const Listing> listing_owner = options.listing ? options.listing(model, image) : nullptr;
@@ -3664,7 +3663,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                            pairing.emission ? Json(pairing.emission->id) : Json(),
                            pairing.external_static_conflict, candidates, numbered,
                            rival ? Json(competition_digests[*rival]) : Json(),
-                           module_input && captured_comdats.contains(symbol.name), pairing.name_refused});
+                           module_input && captured_comdats.contains(symbol.name), pairing.name_refused, pairing.unproven});
                 if (remember_pairings)
                     proof_pairings.emplace_back(index, std::move(pairing));
             }
@@ -4183,7 +4182,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         } else {
                             row["data_scope"] = "object";
                         }
-                        if (options.capture_name_proposals) {
+                        if (options.capture_name_proposals && pairing.unproven.empty()) {
                             if(target.address>=image.image_base())object_names.ranges.push_back({static_cast<std::uint32_t>(target.address-image.image_base()),claimed_size(target,base,toolchain_profile(model.toolchain())),target.name});
                             if (target.name == base.name && target.address >= image.image_base())
                                 object_names.protected_names.emplace(static_cast<std::uint32_t>(target.address-image.image_base()), ImageObjectResult::Names::Protected{target.name,input.path,target.name});
@@ -4337,9 +4336,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         auto count = row["state"].get<std::string>();
                         std::ranges::replace(count, '-', '_');
                         ++counts[count];
-                        collect_reference_links(target, base, labels && labels->raw_code ? *labels->raw_code : *result,
-                                                input_index, index, reference_links);
-                        for (const auto& link : result->unnamed_links)
+                        if (pairing.unproven.empty())
+                            collect_reference_links(target, base, labels && labels->raw_code ? *labels->raw_code : *result,
+                                                    input_index, index, reference_links);
+                        for (const auto& link : pairing.unproven.empty() ? std::span(result->unnamed_links) : std::span(result->unnamed_links).first(0))
                             reference_links.push_back({input_index, {}, link.offset, link.address, base.name, link.base_field, index, link.section});
                         if (module_input) {
                             module_symbol.start = Rva{static_cast<std::uint32_t>(target.address - image.image_base())};
@@ -4376,6 +4376,22 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     } catch (const ValidationError& e) {
                         incomplete(e);
                     }
+                }
+                if (!pairing.unproven.empty()) {
+                    // The score stays: it says how far your code is from this function.
+                    if (row.at("state").get_ref<const std::string&>() != "incomplete") {
+                        auto before = row.at("state").get<std::string>();
+                        std::ranges::replace(before, '-', '_');
+                        --counts[before];
+                        ++counts["incomplete"];
+                    }
+                    row["state"] = row["effective_state"] = "incomplete";
+                    row["analysis_complete"] = false;
+                    row.erase("unproved_static");
+                    row["diagnostics"].push_back(pairing.unproven);
+                    row_coverage.clear();
+                    module_symbol.state = "incomplete";
+                    module_symbol.complete = module_symbol.score.complete = false;
                 }
                 if (!input.type_failure.empty()) {
                     if (row.at("state").get_ref<const std::string&>() != "incomplete") {

@@ -14,6 +14,7 @@ namespace diffzilla::diff
 namespace
 {
 constexpr std::uint16_t absolute_field = 6, relative_field = 20;
+constexpr std::uint32_t comdat = 0x1000; // A section flag: the linker keeps one of several copies.
 constexpr std::uint32_t record_size = 6, record_address = 2; // A type, a priority and the function.
 
 std::string hex(std::uint64_t value)
@@ -26,7 +27,7 @@ bool startup_list(const Section& section) { return section.name == "XI" || secti
 
 // How the initializer of an object agrees with a function of the original.
 struct Fit {
-    bool own_target = false; // It uses a variable or function that this object defines, where the mapping has that.
+    bool own_target = false; // It uses a variable or function that only this object defines, where the mapping has that.
 };
 } // namespace
 
@@ -59,15 +60,22 @@ std::shared_ptr<const StartupCode> startup_code(const Object& object, const Tool
     if (yours.lead || !size) return {};
     out->linked.resize(size);
     out->bytes.assign(yours.bytes.begin(), yours.bytes.begin() + static_cast<std::ptrdiff_t>(size));
-    out->compared = static_cast<std::size_t>(std::ranges::count(out->linked, false));
     for (const auto n : object.relocations_by_offset(*symbol.section)) {
         const auto& field = object.sections()[*symbol.section].relocations[n];
         if (field.offset < symbol.value) continue;
         if (field.offset - symbol.value + 4ull > size) break;
         if (field.raw_type != absolute_field && field.raw_type != relative_field) return {};
         const auto& target = symbols[field.target];
-        StartupCode::Field value{field.offset - symbol.value, field.addend, field.raw_type == relative_field, target.section.has_value(), {}, {}};
-        if (target.storage_class == 2 && !target.weak) value.name = target.name;
+        StartupCode::Field value{field.offset - symbol.value, field.addend, field.raw_type == relative_field, target.section.has_value(), false, false, {}, {}, {}};
+        if (!target.section_symbol && !target.weak && (target.storage_class == 2 || target.storage_class == 3)) {
+            value.name = target.name;
+            value.external = target.storage_class == 2;
+            value.own = value.external && target.section && target.location == Location::Defined && !(object.sections()[*target.section].characteristics & comdat);
+            if (target.section)
+                for (const auto& other : symbols)
+                    if (other.section == target.section && other.value == target.value && !other.section_symbol && !other.name.empty() && other.name != target.name)
+                        value.others.push_back(other.name);
+        }
         if (const auto at = std::int64_t(target.value) + field.addend - symbol.value; target.section == symbol.section && at >= 0 && at < std::int64_t(size)) value.inside = at;
         out->fields.push_back(std::move(value));
     }
@@ -78,7 +86,7 @@ std::shared_ptr<const StartupCode> startup_code(const Object& object, const Tool
     return out;
 }
 
-std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeImage& image, std::span<const StartupObject> objects, bool complete,
+std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeImage& image, std::span<const StartupObject> objects,
                                          const NativeTaskControl* control)
 {
     std::vector<StartupPlace> out;
@@ -87,16 +95,29 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
     if (starts.empty()) return out;
 
     std::unordered_map<std::string_view, std::optional<std::uint32_t>> mapped; // The externals. Without a value: at several addresses.
+    std::unordered_multimap<std::uint32_t, std::string_view> names; // What the mapping has at an address, second names too.
+    std::unordered_map<std::string_view, std::uint32_t> addresses;  // By ID.
     std::set<std::uint32_t> functions; // Every function of the mapping that is no static initializer.
     for (const auto& symbol : model.symbols()) {
         if (!symbol.rva) continue;
+        names.emplace(symbol.rva->value, symbol.name);
+        addresses.emplace(symbol.id, symbol.rva->value);
         if (symbol.binding == SymbolBinding::External)
             if (const auto [at, added] = mapped.emplace(symbol.name, symbol.rva->value); !added && at->second != symbol.rva->value) at->second.reset();
         if (symbol.kind == SymbolKind::Function && !std::ranges::binary_search(starts, symbol.rva->value)) functions.insert(symbol.rva->value);
     }
+    for (const auto& table : model.extra_tables())
+        if (table.path.starts_with("aliases/"))
+            for (const auto& row : table.rows)
+                if (row.size() == 5)
+                    if (const auto at = addresses.find(row[1]); at != addresses.end()) names.emplace(at->second, row[2]);
     // Two objects can define one name, and then the original has it from one of them.
     std::unordered_map<std::string_view, std::size_t> definitions;
-    for (const auto& object : objects) if (object.code) for (const auto& [name, distance] : object.code->behind) definitions.emplace(name, 0);
+    for (const auto& object : objects) {
+        if (!object.code) continue;
+        for (const auto& [name, distance] : object.code->behind) definitions.emplace(name, 0);
+        for (const auto& field : object.code->fields) if (field.own) definitions.emplace(field.name, 0);
+    }
     for (const auto& object : objects) {
         detail::task_checkpoint(control);
         if (object.object)
@@ -121,10 +142,18 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
                 continue;
             }
             if (field.defined && (address < base || address - base >= image.image_size())) return {};
-            const auto known = field.name.empty() ? mapped.end() : mapped.find(field.name);
-            if (known == mapped.end() || !known->second) continue;
-            if (address - field.addend != base + *known->second) return {};
-            result.own_target |= field.defined;
+            if (field.name.empty()) continue;
+            const auto place = address - field.addend - base;
+            const auto known = field.external ? mapped.find(field.name) : mapped.end();
+            if (known != mapped.end() && known->second) {
+                if (place != *known->second) return {};
+                result.own_target |= field.own && definitions.at(field.name) == 1;
+                continue;
+            }
+            // The mapping doesn't say where the target is. Another symbol there shows that it isn't the target.
+            if (place < 0 || place >= image.image_size()) return {};
+            const auto [first, last] = names.equal_range(static_cast<std::uint32_t>(place));
+            if (first != last && std::none_of(first, last, [&](const auto& at) { return at.second == field.name || std::ranges::find(field.others, at.second) != field.others.end(); })) return {};
         }
         return result;
     };
@@ -152,9 +181,9 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
         if (!std::ranges::binary_search(starts, rva) || !fit(*code, rva)) continue;
         placed[n] = true;
         claims[rva].push_back({n, code->symbol, rva, true, "the startup code of the original runs this function, the code is the same, and "
-            + std::string(behind[n]->name) + ", which only this object has, is as far behind it as in the object"});
+            + std::string(behind[n]->name) + ", which none of the other objects that were read defines, is as far behind it as in the object"});
     }
-    // No function of the mapping is between them, so this is the only initializer that can be the object's.
+    // The last function that the startup code runs in front of that one, if the mapping has no function between them.
     const auto in_front = [&](std::size_t n) -> std::optional<std::uint32_t> {
         if (!behind[n]) return {};
         const auto next = std::ranges::lower_bound(starts, behind[n]->rva);
@@ -175,14 +204,16 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
         const auto* code = objects[n].code.get();
         if (!code || placed[n]) continue;
         const auto front = in_front(n);
-        if (fits[n].size() == 1 && fitting.at(fits[n].front().first) == 1 && (!behind[n] || front == fits[n].front().first)
-            && (fits[n].front().second.own_target || (complete && code->compared >= distinct_name_bytes))) {
-            const auto rva = fits[n].front().first;
-            claims[rva].push_back({n, code->symbol, rva, true, "of the functions that the startup code of the original runs, only this one has the code, and none of your other objects has the same"});
+        if (fits[n].size() == 1 && fitting.at(fits[n].front().first) == 1 && (!behind[n] || front == fits[n].front().first)) {
+            const auto& [rva, how] = fits[n].front();
+            claims[rva].push_back({n, code->symbol, rva, how.own_target, how.own_target
+                ? "of the functions that the startup code of the original runs, only this one has the code, and it uses a variable or function that none of the other objects that were read defines"
+                : "Of the functions that the startup code of the original runs, only this one has the code of the object's static initializer, and none of the other objects that were read has the same. "
+                  "This doesn't show whether the original has it from an object that is missing here or is out of date."});
         } else if (front) {
             const bool same = std::ranges::any_of(fits[n], [&](const auto& entry) { return entry.first == *front; });
-            claims[*front].push_back({n, code->symbol, *front, false, "The startup code of the original runs this function, and it is directly in front of "
-                + std::string(behind[n]->name) + " at " + hex(static_cast<std::uint64_t>(base) + behind[n]->rva) + ", as in the object. "
+            claims[*front].push_back({n, code->symbol, *front, false, "The startup code of the original runs this function, and neither the mapping nor the startup code has another one between it and "
+                + std::string(behind[n]->name) + " at " + hex(static_cast<std::uint64_t>(base) + behind[n]->rva) + ", which follows the initializer in the object. "
                 + (same ? "The code is the same, but the distance is not." : "The code is not the same.")});
         }
     }

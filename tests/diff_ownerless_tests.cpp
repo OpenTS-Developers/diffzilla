@@ -2177,7 +2177,7 @@ TEST_CASE(competition_manifests_use_new_versions)
         ++updates;
     };
     const auto report = Json::parse(d::image_mode_report(load_project_read_view(root / "project"), load_pe(root / "original.exe"), options).json);
-    need(updates == 2 && report.at("schema_version") == d::image_mode_report_version && report.at("settings").at("pairing_policy_version") == 10,
+    need(updates == 2 && report.at("schema_version") == d::image_mode_report_version && report.at("settings").at("pairing_policy_version") == 11,
          "The new image schema must invalidate old cached results", &report);
 }
 

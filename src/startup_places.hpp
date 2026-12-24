@@ -18,13 +18,15 @@ struct StartupCode {
         std::uint32_t offset = 0;
         std::int64_t addend = 0;
         bool relative = false, defined = false; // Defined: this object has the target.
-        std::string name;                        // Of an external target.
+        bool own = false;                        // Defined by a name that no two objects of one program can define.
+        bool external = false;
+        std::string name;                        // Empty if the target is only a place in a section.
+        std::vector<std::string> others;         // Other names of the object for the same place.
         std::optional<std::int64_t> inside;      // The target's offset, if it is a part of the initializer.
     };
     std::size_t symbol = 0;
     std::vector<std::byte> bytes;
     std::vector<bool> linked;
-    std::size_t compared = 0; // Bytes that the linker doesn't change.
     std::vector<Field> fields;
     // The external functions behind it in its segment, and how far away they are.
     std::vector<std::pair<std::string, std::uint32_t>> behind;
@@ -43,8 +45,8 @@ struct StartupPlace {
     bool proven = false;
     std::string shown; // What shows it, or why it is not proven.
 };
-// Where the original has the static initializers of these objects. An address is given to one object only. `complete` says
-// that these are all of your objects.
-std::vector<StartupPlace> startup_places(const ProjectReadView&, const PeImage&, std::span<const StartupObject>, bool complete,
+// Where the original has the static initializers of these objects. An address is given to one object only. An object of the
+// original can be missing here, or be from another version, so equal code alone proves nothing.
+std::vector<StartupPlace> startup_places(const ProjectReadView&, const PeImage&, std::span<const StartupObject>,
                                          const NativeTaskControl* = nullptr);
 } // namespace diffzilla::diff
