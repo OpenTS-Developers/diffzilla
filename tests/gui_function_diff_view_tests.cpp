@@ -51,6 +51,11 @@ private slots:
         const auto unclear = tip({{"reason", "next-unclear"}, {"rva", 0x3084}});
         QVERIFY2(unclear.contains("The code at ") && unclear.contains("3084") && unclear.contains("may call or point to"), qPrintable(unclear));
         QVERIFY(tip({{"reason", "no-relocations"}}).contains("has no relocations"));
+        // Neither a call nor a pointer leads to the next function, so only a match helps.
+        for (const auto* reason : {"next-unused", "no-relocations"}) QVERIFY(tip({{"reason", reason}}).contains("Match the next function"));
+        // The name of a place that the function jumps to doesn't help.
+        const auto own = tip({{"reason", "own-jump"}, {"rva", 0x3084}});
+        QVERIFY2(own.contains("_next&lt;1&gt;") && own.contains("could be a part of it") && !own.contains("Match") && !own.contains("Add"), qPrintable(own));
         // Every reason says something of its own, and where.
         QStringList all;
         for (const auto* reason : {"next-tables", "next-other", "fill-used", "name-inside", "start-inside", "inside-unclear", "own-tables",

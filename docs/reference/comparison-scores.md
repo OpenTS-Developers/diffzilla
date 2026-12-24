@@ -180,14 +180,17 @@ Settling a size changes no score. It lets a row that already matches read as mat
 In a project with a Watcom compiler, a names list often gives no sizes, and code analysis alone can't say where a function ends if it has a jump or a call through a pointer. The end is then your object's, and the layout rules never settle such a size. The Project and Object pages use your object's size only as a question: does the original's function end there? All of this has to be true, and all of it comes from the original and the mapping:
 
 - **The code ends there.** diffzilla follows the original's code from the function's start. The last instruction that it reaches ends at that place, and no jump leads behind it into the fill. Every jump through a table is known. A function can run into the next one if that one starts right there, without fill. If assembler code jumps to an address that it calculates, the places in the function whose addresses it uses are followed too.
-- **Only fill follows**, up to the next function or its [jump tables](cli-mapping.md#jump-tables-in-front-of-functions). See [Padding after a symbol](#padding-after-a-symbol) for the fill. Nothing in the original refers to it.
+- **Only fill follows**, up to the next function or its [jump tables](cli-mapping.md#jump-tables-in-front-of-functions). See [Padding after a symbol](#padding-after-a-symbol) for the fill. One zero in front of an even address counts too, because the linker puts it between modules, unless one module owns the code on both sides. Nothing in the original refers to the fill.
 - **The next function is one.** One of these shows it:
-  - Code of the original calls its address, or code or data points to it. A slot of a jump table doesn't count, and neither does a jump, because Watcom functions jump into each other.
+  - Code of the original calls its address.
   - It is in Watcom's list of functions to run when the program starts or ends.
+  - Code or data points to it. A slot of a jump table doesn't count, and neither does a jump, because Watcom functions jump into each other.
   - A function of your objects with that name matches the original in every byte and reference. It needs at least 16 bytes, or 4 if there is fill in front of it and nothing jumps there.
+
+  If the function itself jumps to that place, a pointer or a match isn't enough, because the place can be the function's own end. If the function jumps to an address that it computes, only a call or the start list counts.
 - **No other function is inside.** The mapping has none there, and nothing calls or points into the function, apart from jump tables and the function's own code. In an original without relocations, any four bytes that can be such an address count as a pointer.
 
-The next function doesn't need a name in the mapping if a call, a pointer or the start list leads to it. This is common for the functions that Watcom makes to set up static objects.
+The next function doesn't need a name in the mapping if a call, a pointer or the start list leads to it. This is common for the functions that Watcom makes to set up static objects. Data can be between the code too, so with only a pointer the bytes also have to read as a function: the code ends before the next name, nothing jumps there, and no instruction reads the place as data.
 
 Bytes that only look like a jump or a call don't count. diffzilla follows the original's code from places that are certain, such as the entry point, and ignores what is in the middle of an instruction there. It also ignores a jump or call with a relocated address in it.
 
@@ -209,6 +212,7 @@ A function whose size stays unknown has `size_missing`, and its tooltip says the
 | `next-unclear` | The code at `rva` may call or point to the next function, but diffzilla can't follow the code there. | Add the function around `rva`, or its jump tables. |
 | `next-unused` | diffzilla found no call or pointer to the next function, and no function of your objects matches there. | Match the next function, or record the size if you know it. |
 | `no-relocations` | The same. The original has no relocations, so pointers can't be found. | Match the next function, or record the size if you know it. |
+| `own-jump` | The function jumps to the next function, or to an address that it computes. So the next function in the mapping, or the code at `next_rva`, could be a part of it. diffzilla found no call to it. A name there, a pointer to it or a match of your own function doesn't settle this. | Record the size if you know it. |
 | `name-inside` | The mapping has another function at `rva`, inside this one. | Check both addresses. |
 | `start-inside` | Something calls or points to `rva`, inside the function. | If a function starts there, add it. |
 | `inside-unclear` | The code at `rva` may call or point into the function, but diffzilla can't follow the code there. | Add the function around `rva`, or its jump tables. |

@@ -54,10 +54,15 @@ inline QString bytes_match_tip_with(const QJsonObject& missing, std::uint32_t im
                       "Add the function around that place, or its jump tables, to the mapping.").arg(next, at);
     else if (reason == "next-unused")
         add = QString("diffzilla found no call or pointer to the next function %1, so it could be a part of this one. "
-                      "If you know the size, enter it in <b>Size</b> on the Symbol tab.").arg(next);
+                      "Match the next function, or, if you know the size of this one, enter it in <b>Size</b> on the Symbol tab.").arg(next);
+    else if (reason == "own-jump")
+        add = QString("This function jumps to %1, or to an address that it computes, so %1 could be a part of it. diffzilla found no "
+                      "call to it. If you know the size, enter it in <b>Size</b> on the Symbol tab.")
+                  .arg(name.isEmpty() ? "the code " + next : name);
     else if (reason == "no-relocations")
         add = QString("diffzilla found no call to the next function %1, so it could be a part of this one. The original has no "
-                      "relocations, so pointers to it can't be found. If you know the size, enter it in <b>Size</b> on the Symbol tab.").arg(next);
+                      "relocations, so pointers to it can't be found. Match the next function, or, if you know the size of this one, enter it in "
+                      "<b>Size</b> on the Symbol tab.").arg(next);
     else if (reason == "next-tables")
         add = QString("The jump tables that the mapping has for the next function at %1 don't fit its code. Check its lead with "
                       "<b>diffzilla symbol-leads --preview</b>.").arg(at);

@@ -4,7 +4,9 @@
 #include "named_index.hpp"
 #include "reached_code.hpp"
 #include "table_leads.hpp"
+#include "x86_decoder.hpp"
 #include <algorithm>
+#include <array>
 #include <map>
 #include <set>
 
@@ -45,6 +47,7 @@ struct Flow {
     bool runs_on = false;        // The last instruction runs on to something else.
     std::optional<std::uint32_t> unread;
 };
+unsigned little16(std::span<const std::byte> bytes) { return std::to_integer<unsigned>(bytes[0]) | std::to_integer<unsigned>(bytes[1]) << 8; }
 std::uint32_t little32(std::span<const std::byte> bytes, std::size_t at)
 {
     std::uint32_t value = 0;
@@ -61,7 +64,7 @@ class Ends {
 public:
     Ends(const ProjectReadView& model, const PeImage& image, const detail::TableLeads& tables,
          const detail::NamedSymbolIndex& index, std::span<const SameFunction> same, const NativeTaskControl* control)
-        : image_(image), tables_(tables), index_(index), control_(control), profile_(toolchain_profile(model.toolchain())),
+        : model_(model), image_(image), tables_(tables), index_(index), control_(control), profile_(toolchain_profile(model.toolchain())),
           startup_(detail::startup_functions(image, tables.fields)), reached_(image, tables, roots(model, same), control)
     {
         for (const auto& symbol : model.symbols()) {
@@ -88,6 +91,11 @@ public:
                 if (const auto value = little32(image.read(Rva{field}, 4), 0); value >= image.image_base())
                     pointed_.emplace_back(static_cast<std::uint32_t>(value - image.image_base()), field);
         std::ranges::sort(pointed_);
+        for (const auto& [target, field] : pointed_) refer(target);
+        for (const auto& owned : model.contributions())
+            if (owned.kind == SectionKind::Code) modules_.push_back({owned.rva.value, std::uint64_t{owned.rva.value} + owned.size, owned.module_id});
+        std::ranges::sort(modules_, {}, &Extent::begin);
+        find_far_jumps();
     }
 
     std::vector<OriginalEndAnswer> answer(std::span<const OriginalEndQuestion> questions)
@@ -112,6 +120,8 @@ public:
     }
 
 private:
+    using Transfer = detail::ReachedCode::Transfer;
+    const ProjectReadView& model_;
     const PeImage& image_;
     const detail::TableLeads& tables_;
     const detail::NamedSymbolIndex& index_;
@@ -120,9 +130,13 @@ private:
     std::vector<std::uint32_t> startup_, same_, short_same_;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> pointed_; // Each address with a base relocation: its target and its place.
     detail::ReachedCode reached_;
+    ZydisDecoder decoder_ = detail::code_decoder();
     std::vector<Start> starts_;
     std::vector<std::uint32_t> entries_;
     std::vector<bool> referred_; // Whether something in the original leads to each entry.
+    std::vector<Transfer> far_jumps_; // What looks like a 32-bit jump, at every byte of the code. Each real one is there.
+    struct Extent { std::uint32_t begin = 0; std::uint64_t end = 0; std::string_view module; };
+    std::vector<Extent> modules_; // The code that modules own.
 
     // Where an instruction certainly starts: the program's entry, the functions that the startup code runs, functions of
     // your objects that the original has unchanged, and names that a relocated address of the original leads to.
@@ -162,18 +176,126 @@ private:
     bool relocated(std::uint64_t field) const { return std::ranges::binary_search(tables_.fields, field); }
     bool fill(std::uint64_t begin, std::uint64_t end) const
     {
-        // The linker puts one zero in front of a module that starts at an even address. No instruction is a single zero.
-        if (end == begin + 1 && end % 2 == 0 && image_.read(Rva{static_cast<std::uint32_t>(begin)}, 1)[0] == std::byte{}) return true;
+        // The linker puts one zero in front of a module that starts at an even address. No instruction is a single zero. In
+        // one module, the zero is data that belongs to the code.
+        if (end == begin + 1 && end % 2 == 0 && image_.read(Rva{static_cast<std::uint32_t>(begin)}, 1)[0] == std::byte{})
+            return !one_module(begin - 1, end);
         return begin == end || detail::compiler_fill(image_.read(Rva{static_cast<std::uint32_t>(begin)}, end - begin), begin, profile_, true);
     }
-    // Whether these bytes are what Turbo Assembler aligns with: xchg ebx,ebx and a nop for an odd rest.
+    bool one_module(std::uint64_t first, std::uint64_t second) const
+    {
+        const auto at = [&](std::uint64_t rva) -> std::string_view {
+            const auto after = std::ranges::upper_bound(modules_, rva, {}, [](const Extent& e) { return std::uint64_t{e.begin}; });
+            return after != modules_.begin() && rva < std::prev(after)->end ? std::prev(after)->module : std::string_view{};
+        };
+        const auto module = at(first);
+        return !module.empty() && module == at(second);
+    }
+    // Whether these bytes are what Turbo Assembler aligns with: xchg ebx,ebx and a nop for an odd rest. A nop alone is a
+    // compiler's fill too, which is no part of a function.
     bool assembler_fill(std::uint64_t begin, std::uint64_t end) const
     {
-        if (end <= begin || end % 16 || end - begin >= 32) return false;
+        if (end <= begin + 1 || end % 16 || end - begin >= 32) return false;
         const auto bytes = image_.read(Rva{static_cast<std::uint32_t>(begin)}, end - begin);
         for (std::size_t at = 0; at + 1 < bytes.size(); at += 2)
             if (bytes[at] != std::byte{0x87} || bytes[at + 1] != std::byte{0xdb}) return false;
         return bytes.size() % 2 == 0 || bytes.back() == std::byte{0x90};
+    }
+
+    void find_far_jumps()
+    {
+        for (const auto& section : image_.sections()) {
+            if (!(section.characteristics & executable) || section.raw_offset >= image_.bytes().size()) continue;
+            const auto bytes = image_.bytes().subspan(section.raw_offset, std::min<std::size_t>(section.raw_size, image_.bytes().size() - section.raw_offset));
+            for (std::size_t at = 0; at + 5 <= bytes.size(); ++at) {
+                if (at % 65536 == 0) detail::task_checkpoint(control_);
+                const auto op = std::to_integer<unsigned>(bytes[at]);
+                const bool two = op == 0x0f && (std::to_integer<unsigned>(bytes[at + 1]) & 0xf0) == 0x80;
+                if ((op != 0xe8 && op != 0xe9 && !two) || at + 5 + two > bytes.size()) continue;
+                const auto source = section.rva + static_cast<std::uint32_t>(at);
+                const auto target = static_cast<std::uint32_t>(source + 5u + two + little32(bytes, at + 1 + two));
+                refer(target);
+                if (op != 0xe8 && target >= section.rva && target - section.rva < bytes.size()) far_jumps_.push_back({target, source});
+            }
+        }
+        std::ranges::sort(far_jumps_);
+    }
+    static auto to(std::span<const Transfer> transfers, std::uint32_t target)
+    {
+        return std::ranges::equal_range(transfers, target, {}, &Transfer::target);
+    }
+    // Whether something jumps to a place, or bytes that nothing explains look like it. Functions share code, so such a
+    // place can be in the middle of one.
+    bool jumped_to(std::uint32_t target) const
+    {
+        if (!to(reached_.jumps(), target).empty()) return true;
+        if (std::ranges::any_of(to(far_jumps_, target), [&](const Transfer& jump) { return !no_transfer(jump.source); })) return true;
+        const auto* section = section_of(target);
+        if (!section) return true;
+        // Jumps with an 8-bit distance: 70-7f, e0-e3 and eb.
+        const auto low = std::max<std::uint64_t>(section->rva, target > short_reach ? target - short_reach : 0);
+        const auto high = std::min<std::uint64_t>(std::uint64_t{section->rva} + section->raw_size, target + short_reach);
+        const auto bytes = image_.read(Rva{static_cast<std::uint32_t>(low)}, high - low);
+        for (std::size_t at = 0; at + 2 <= bytes.size(); ++at) {
+            const auto op = std::to_integer<unsigned>(bytes[at]);
+            if ((op & 0xf0) != 0x70 && (op & 0xfc) != 0xe0 && op != 0xeb) continue;
+            const auto source = static_cast<std::uint32_t>(low + at);
+            if (source + 2 + std::int64_t{std::to_integer<std::int8_t>(bytes[at + 1])} != target) continue;
+            const auto found = instruction_at(source);
+            if (!found || found->start.value == source) return true;
+        }
+        return false;
+    }
+    // The instruction at a place, with its operands.
+    struct Decoded {
+        ZydisDecodedInstruction ins;
+        std::array<ZydisDecodedOperand, ZYDIS_MAX_OPERAND_COUNT> operands;
+    };
+    std::optional<Decoded> decode(const DiscoverySpan& span) const
+    {
+        Decoded out;
+        const auto bytes = image_.read(span.start, span.end - span.start.value);
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder_, bytes.data(), bytes.size(), &out.ins, out.operands.data()))) return {};
+        return out;
+    }
+    // Whether the instruction that has an address reads or writes what is there. `lea`, `push` and `mov` with the address
+    // as a number say nothing.
+    bool reads_data(std::uint32_t field) const
+    {
+        const auto span = instruction_at(field);
+        const auto code = span ? decode(*span) : std::nullopt;
+        if (!code || code->ins.raw.disp.size != 32 || span->start.value + code->ins.raw.disp.offset != field) return false;
+        return std::ranges::any_of(std::span(code->operands).first(code->ins.operand_count_visible), [](const ZydisDecodedOperand& operand) {
+            return operand.type == ZYDIS_OPERAND_TYPE_MEMORY && operand.mem.type != ZYDIS_MEMOP_TYPE_AGEN;
+        });
+    }
+    // Whether the bytes at a place that only a pointer leads to are a function, and not data between the code: a text, a
+    // table of numbers or of addresses.
+    bool looks_like_a_function(std::uint32_t entry, std::uint64_t end) const
+    {
+        const auto bytes = image_.read(Rva{entry}, end - entry);
+        std::size_t text = 0;
+        while (text < bytes.size() && ((bytes[text] >= std::byte{0x20} && bytes[text] < std::byte{0x7f}) || (bytes[text] >= std::byte{9} && bytes[text] <= std::byte{13}))) ++text;
+        if (text >= 8 || (text < bytes.size() && bytes[text] == std::byte{})) return false;
+        const auto code = index_.discover(image_, Rva{entry}, control_);
+        if (code->limited || code->executable.empty()) return false;
+        if (!std::ranges::all_of(code->tables, &DiscoveryTable::confirmed)) return false;
+        if (std::ranges::any_of(code->exits, [&](const DiscoveryExit& exit) { return !readable(*code, exit); })) return false;
+        // It has to end before the next name. Data can read as code up to there.
+        if (std::ranges::any_of(code->edges, [&](const DiscoveryEdge& edge) { return edge.kind == DiscoveryEdgeKind::Fallthrough && edge.target.value >= end; })) return false;
+        std::uint64_t last = entry;
+        for (const auto& span : code->executable) {
+            last = std::max(last, span.end);
+            // `add [eax],al` is two zeros. A base relocation is always behind the first byte of an instruction.
+            if (span.end - span.start.value == 2 && little16(image_.read(span.start, 2)) == 0) return false;
+            for (auto field = std::ranges::lower_bound(tables_.fields, span.start.value >= 3 ? span.start.value - 3 : 0); field != tables_.fields.end() && *field < span.end; ++field)
+                if (*field <= span.start.value || *field + std::uint64_t{4} > span.end) return false;
+        }
+        for (auto at = std::ranges::lower_bound(pointed_, entry, {}, &std::pair<std::uint32_t, std::uint32_t>::first); at != pointed_.end() && at->first < last; ++at)
+            if (in_code(at->second) && reads_data(at->second)
+                && std::ranges::none_of(code->tables, [&](const DiscoveryTable& table) { return at->first >= table.span.start.value && at->first < table.span.end; }))
+                return false;
+        return true;
     }
 
     // The first function in [begin, end) that the original itself shows, though it has no name: code outside
@@ -189,9 +311,8 @@ private:
                 break;
             }
         for (auto at = std::ranges::lower_bound(pointed_, begin, {}, &std::pair<std::uint32_t, std::uint32_t>::first); at != pointed_.end() && at->first < std::min<std::uint64_t>(end, found.value_or(~0u)); ++at)
-            // Functions share code, so an address that something also jumps to can be in the middle of one.
             if ((at->second < from || at->second >= begin) && (!in_code(at->second) || in_instruction(at->second))
-                && !std::ranges::binary_search(reached_.jumps(), at->first, {}, &detail::ReachedCode::Transfer::target)) {
+                && !jumped_to(at->first) && looks_like_a_function(at->first, end)) {
                 found = at->first;
                 break;
             }
@@ -254,8 +375,10 @@ private:
         if (!last && next->symbol->kind == SymbolKind::Function && !next->symbol->lead)
             if (const auto* lead = tables_.at(next->entry); lead && lead->start() >= asked.end && fill(asked.end, lead->start()))
                 return fail(OriginalEnd::JumpTables, lead->start(), lead->size);
-        const auto filled = detail::compiler_fill_size(rest, asked.end, profile_, true);
-        return fail(OriginalEnd::UnnamedBytes, asked.end + filled, static_cast<std::uint32_t>(rest.size() - filled));
+        auto place = asked.end + detail::compiler_fill_size(rest, asked.end, profile_, true);
+        // The tables of a function without a name. The function starts behind them.
+        while (place + 4 < limit && relocated(place)) place += 4;
+        return fail(OriginalEnd::UnnamedBytes, place, static_cast<std::uint32_t>(limit - place));
     }
 
     // One pass over the original. A 32-bit jump or call is looked for at every byte, so this finds each one that is there,
@@ -292,7 +415,6 @@ private:
                 const bool two = op == 0x0f && (std::to_integer<unsigned>(bytes[at + 1]) & 0xf0) == 0x80;
                 if ((op != 0xe8 && op != 0xe9 && !two) || at + 5 + two > bytes.size()) continue;
                 const auto target = static_cast<std::uint32_t>(source + 5u + two + little32(bytes, at + 1 + two));
-                refer(target);
                 // Another function starts where a call leads to, also when it has no name.
                 const auto in_gap = [&](Gap& gap) { gap.gap_jumps.push_back(source); };
                 if (op == 0xe8) visit(target, in_gap, [&](Gap& gap) { gap.calls.push_back(source); }, [&](Gap& gap) { gap.inner_calls.push_back(source); });
@@ -303,7 +425,6 @@ private:
             if (!image_.file_offset(Rva{field}, 4)) continue;
             const auto value = little32(image_.read(Rva{field}, 4), 0);
             if (value < base) continue;
-            refer(value - base);
             visit(value - base, [&](Gap& gap) { gap.fill_pointer = field; }, [&](Gap& gap) { gap.pointers.push_back(field); },
                   [&](Gap& gap) { gap.inner_pointers.push_back(field); });
         }
@@ -318,10 +439,6 @@ private:
         const auto flow = flow_of(gap);
         if (flow.unread) return fail(OriginalEnd::CodeUnread, *flow.unread);
         if (flow.runs_on) return fail(OriginalEnd::CodeGoesOn, static_cast<std::uint32_t>(gap.end));
-        // Code that only a pointer in data leads to could be a part of a function that jumps to such an address.
-        if (flow.computed && !gap.last && !gap.next.symbol && !std::ranges::binary_search(startup_, gap.next.entry)
-            && !std::ranges::binary_search(reached_.calls(), gap.next.entry, {}, &detail::ReachedCode::Transfer::target))
-            return fail(OriginalEnd::UnnamedBytes, gap.next.entry);
         // An assembler aligns the next function with fill that is a part of this one.
         const bool aligned = gap.end == gap.next.begin && assembler_fill(flow.last, gap.end);
         if (flow.last < gap.end && !aligned) return fail(OriginalEnd::CodeEndsBefore, static_cast<std::uint32_t>(flow.last));
@@ -342,10 +459,14 @@ private:
             if (source >= gap.entry && source < gap.end && plainly_reached(flow, target)) continue;
             return certain(source) ? fail(OriginalEnd::StartInside, target) : fail(OriginalEnd::InsideUnclear, source);
         }
-        if (gap.last || !gap.next.symbol || same_function(gap, flow) || next_is_a_function(gap, flow.runs_into_next)) {
+        const bool called = std::ranges::binary_search(startup_, gap.next.entry) || next_is_called(gap, flow);
+        // What this function jumps to can be a part of it, also when it has a name, is the same as a function of yours, or
+        // has its address in a table. A jump to a computed address can lead anywhere.
+        if (!gap.last && !called && (flow.computed || jumps_to(flow, gap.next.entry))) return fail(OriginalEnd::OwnJump, gap.next.entry);
+        if (gap.last || called || !gap.next.symbol || same_function(gap) || next_is_pointed_to(gap, flow)) {
             result.end = OriginalEnd::Proven;
             result.fill = static_cast<std::uint32_t>(gap.next.begin - gap.end);
-        } else if (const auto place = unclear_use(gap, flow.runs_into_next)) fail(OriginalEnd::NextUnclear, *place);
+        } else if (const auto place = unclear_use(gap, flow)) fail(OriginalEnd::NextUnclear, *place);
         else fail(tables_.fields.empty() ? OriginalEnd::NoRelocations : OriginalEnd::NextUnused);
     }
 
@@ -393,13 +514,12 @@ private:
     }
 
     // Whether the next function is the same as one of yours, so that it starts where the mapping says.
-    bool same_function(const Gap& gap, const Flow& flow) const
+    bool same_function(const Gap& gap) const
     {
         const auto entry = gap.next.entry;
         if (std::ranges::binary_search(same_, entry)) return true;
-        // Nothing but a jump to an address could make code behind the fill a part of this function.
-        return gap.end < gap.next.begin && !flow.computed && std::ranges::binary_search(short_same_, entry)
-            && !std::ranges::binary_search(reached_.jumps(), entry, {}, &detail::ReachedCode::Transfer::target);
+        // Nothing but a jump could make code behind the fill a part of this function.
+        return gap.end < gap.next.begin && std::ranges::binary_search(short_same_, entry) && !jumped_to(entry);
     }
 
     // Whether a slot belongs to the jump tables of any function. Watcom functions share code, so those can lead into others.
@@ -421,6 +541,13 @@ private:
     static bool plainly_reached(const Flow& flow, std::uint32_t target)
     {
         return std::ranges::any_of(flow.code->edges, [&](const DiscoveryEdge& edge) { return edge.kind != DiscoveryEdgeKind::Call && edge.target.value == target; });
+    }
+
+    static bool jumps_to(const Flow& flow, std::uint32_t target)
+    {
+        return std::ranges::any_of(flow.code->edges, [&](const DiscoveryEdge& edge) {
+            return (edge.kind == DiscoveryEdgeKind::Branch || edge.kind == DiscoveryEdgeKind::Table) && edge.target.value == target;
+        });
     }
 
     // Whether the function uses the address of a place in its own code: it gets there by itself too, or jumps to addresses.
@@ -480,27 +607,27 @@ private:
                 if (edge.target.value == gap.end && gap.next.entry == gap.end && !gap.last) flow.runs_into_next = true;
                 else flow.runs_on = true;
             }
-        for (const auto& exit : found.exits) {
-            const auto readable = [&] {
-                switch (exit.kind) {
-                case DiscoveryExitKind::Return:
-                case DiscoveryExitKind::Trap:
-                case DiscoveryExitKind::KnownFunction:
-                case DiscoveryExitKind::SharedCode:
-                // A call through a pointer comes back. The targets of a jump through one are unknown. But the function can't
-                // go on behind the fill, where another one starts, and nothing in the fill does more than fill.
-                case DiscoveryExitKind::Indirect: return true;
-                // Watcom functions share code, so a jump can lead into the middle of another function.
-                case DiscoveryExitKind::Detached:
-                    return std::ranges::any_of(found.edges, [&](const DiscoveryEdge& edge) {
-                        return edge.kind == DiscoveryEdgeKind::Branch && edge.source == exit.source && (!exit.target || edge.target == *exit.target);
-                    });
-                default: return false;
-                }
-            }();
-            if (!readable && !flow.unread) flow.unread = exit.source.value;
-        }
+        for (const auto& exit : found.exits)
+            if (!readable(found, exit) && !flow.unread) flow.unread = exit.source.value;
         return flow;
+    }
+    // Whether nothing about a place where the code leaves the function is unknown, apart from where a computed jump leads.
+    static bool readable(const FunctionProposal& code, const DiscoveryExit& exit)
+    {
+        switch (exit.kind) {
+        case DiscoveryExitKind::Return:
+        case DiscoveryExitKind::Trap:
+        case DiscoveryExitKind::KnownFunction:
+        case DiscoveryExitKind::SharedCode:
+        // A call through a pointer comes back. A jump through one makes the flow `computed`.
+        case DiscoveryExitKind::Indirect: return true;
+        // Watcom functions share code, so a jump can lead into the middle of another function.
+        case DiscoveryExitKind::Detached:
+            return std::ranges::any_of(code.edges, [&](const DiscoveryEdge& edge) {
+                return edge.kind == DiscoveryEdgeKind::Branch && edge.source == exit.source && (!exit.target || edge.target == *exit.target);
+            });
+        default: return false;
+        }
     }
     static bool comes_back(const FunctionProposal& code, const DiscoveryExit& exit)
     {
@@ -522,35 +649,41 @@ private:
         return {};
     }
 
-    // If a function runs into the next one, its own calls and pointers can also lead to a part of itself.
-    static bool from_outside(const Gap& gap, bool runs_into_next, std::uint32_t source)
+    // If a function runs into the next one, its own calls and pointers can also lead to a part of itself. The same applies
+    // when it jumps to the next one or to a computed address.
+    static bool from_outside(const Gap& gap, const Flow& flow, std::uint32_t source)
     {
-        return !runs_into_next || source < gap.begin || source >= gap.end;
+        return (!flow.computed && !plainly_reached(flow, gap.next.entry)) || source < gap.begin || source >= gap.end;
     }
 
     // A name alone doesn't say that a function starts there: it can be on a part of the function before it that only
-    // other functions jump to. A call from code that some function reaches does, and so does a pointer outside jump tables.
-    bool next_is_a_function(const Gap& gap, bool runs_into_next) const
+    // other functions jump to. A call from code that some function reaches does.
+    bool next_is_called(const Gap& gap, const Flow& flow) const
     {
-        const auto counts = [&](std::uint32_t source) { return from_outside(gap, runs_into_next, source); };
-        for (const auto& call : std::ranges::equal_range(reached_.calls(), gap.next.entry, {}, &detail::ReachedCode::Transfer::target))
+        const auto counts = [&](std::uint32_t source) { return from_outside(gap, flow, source); };
+        for (const auto& call : to(reached_.calls(), gap.next.entry))
             if (counts(call.source)) return true;
         for (std::size_t n = 0; n < std::min(gap.calls.size(), uses_tried); ++n)
             if (const auto caller = function_at(gap.calls[n]))
                 for (const auto& edge : caller->edges)
                     if (edge.kind == DiscoveryEdgeKind::Call && edge.target.value == gap.next.entry && counts(edge.source.value)) return true;
+        return false;
+    }
+    // So does a pointer outside jump tables.
+    bool next_is_pointed_to(const Gap& gap, const Flow& flow) const
+    {
         for (std::size_t n = 0; n < std::min(gap.pointers.size(), uses_tried); ++n)
-            if (counts(gap.pointers[n]) && (!in_code(gap.pointers[n]) || in_instruction(gap.pointers[n]))) return true;
+            if (const auto field = gap.pointers[n]; from_outside(gap, flow, field) && (!in_code(field) || (in_instruction(field) && !reads_data(field)))) return true;
         return false;
     }
 
     // The first place that may call or point to the next function, but where the code analysis doesn't get to.
-    std::optional<std::uint32_t> unclear_use(const Gap& gap, bool runs_into_next) const
+    std::optional<std::uint32_t> unclear_use(const Gap& gap, const Flow& flow) const
     {
         for (const auto source : gap.calls)
-            if (from_outside(gap, runs_into_next, source) && !no_transfer(source)) return source;
+            if (from_outside(gap, flow, source) && !no_transfer(source)) return source;
         for (const auto field : gap.pointers) {
-            if (!from_outside(gap, runs_into_next, field)) continue;
+            if (!from_outside(gap, flow, field)) continue;
             const auto user = function_at(field);
             const bool slot = tables_.covering(field) || (user && std::ranges::any_of(user->tables, [&](const DiscoveryTable& table) {
                 return field >= table.span.start.value && field < table.span.end;
@@ -573,6 +706,7 @@ std::string_view original_end_reason(OriginalEnd end) noexcept
     case OriginalEnd::NextUnused: return "next-unused";
     case OriginalEnd::NextUnclear: return "next-unclear";
     case OriginalEnd::NoRelocations: return "no-relocations";
+    case OriginalEnd::OwnJump: return "own-jump";
     case OriginalEnd::NameInside: return "name-inside";
     case OriginalEnd::StartInside: return "start-inside";
     case OriginalEnd::InsideUnclear: return "inside-unclear";

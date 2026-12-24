@@ -37,6 +37,7 @@ enum class OriginalEnd {
     NextUnused,    // Nothing looks like a call or a pointer to it.
     NextUnclear,   // Something does, in code that the analysis doesn't get to.
     NoRelocations, // The original has no base relocations, so nothing says which bytes are pointers.
+    OwnJump,       // The function itself jumps there, or to an address that it computes, and nothing calls the next one.
     // What is in the function:
     NameInside,    // The mapping has another function there.
     StartInside,   // Something calls or points into it, so another function can start there.
