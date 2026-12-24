@@ -51,6 +51,15 @@ private slots:
         const auto unclear = tip({{"reason", "next-unclear"}, {"rva", 0x3084}});
         QVERIFY2(unclear.contains("The code at ") && unclear.contains("3084") && unclear.contains("may call or point to"), qPrintable(unclear));
         QVERIFY(tip({{"reason", "no-relocations"}}).contains("has no relocations"));
+        // Every reason says something of its own, and where.
+        QStringList all;
+        for (const auto* reason : {"next-tables", "next-other", "fill-used", "name-inside", "start-inside", "inside-unclear", "own-tables",
+                                   "code-unread", "code-ends-before", "code-goes-on", "not-a-function"}) {
+            const auto text = tip({{"reason", reason}, {"rva", 0x3084}});
+            QVERIFY2(text.size() > QString(bytes_match_tip).size() + 20 && !all.contains(text) && !text.contains('%'), qPrintable(text));
+            all.push_back(text);
+        }
+        QVERIFY(tip({{"reason", "start-inside"}, {"rva", 0x3084}}).contains("3084"));
     }
     void different_names_that_read_the_same_stay_raw() {
         FunctionDiffView view({}, nullptr);

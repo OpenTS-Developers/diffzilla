@@ -82,12 +82,15 @@ The original also has functions from Watcom's libraries. To compare them, put th
 
 Change the source and press **F7** until the function matches. See [Fixing differences](compare-fixing.md).
 
-Names lists don't give sizes for functions. The Project and Object pages find most sizes themselves: a function at 100% is exact when the original's code ends where yours does and only fill comes before the next function. A function that they can't settle reads **bytes match (size unknown)**, and **Code exact** doesn't count it. The tooltip of its state says when the mapping can help:
+Names lists don't give sizes for functions. The Project and Object pages find most sizes themselves: a function at 100% is exact when the original's code ends where yours does and only fill comes before the next function. A function that they can't settle reads **bytes match (size unknown)**, and **Code exact** doesn't count it. The tooltip of its state says why, and what to do in the mapping. The most common reasons:
 
 - **Bytes that belong to nothing** come before the next function. If a function starts there, add it to the mapping.
 - **Jump tables** in front of the next function are not recorded. See `symbol-leads` below.
 - **The code at an address may call or point to the next function**, but diffzilla can't follow the code there. Add the function around that address, or its jump tables, to the mapping.
-- **No call or pointer to the next function was found**, so it could be a part of this one. If you know the size, enter it in **Size** on the Symbol tab. In an original without relocations, only calls can be found.
+- **No call or pointer to the next function was found**, so it could be a part of this one. This solves itself when the next function matches too, unless it is very short. In an original without relocations, only calls can be found.
+- **The code ends earlier** than your object's function. Often the rest is only used by other functions that jump there, or follows a jump to a calculated address in assembler code.
+
+If you know the size, you can enter it in **Size** on the Symbol tab.
 
 The rules are in [Sizes settled by the original's code](../reference/comparison-scores.md#sizes-settled-by-the-originals-code).
 

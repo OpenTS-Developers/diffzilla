@@ -179,10 +179,17 @@ Settling a size changes no score. It lets a row that already matches read as mat
 
 In a project with a Watcom compiler, a names list often gives no sizes, and code analysis alone can't say where a function ends if it has a jump or a call through a pointer. The end is then your object's, and the layout rules never settle such a size. The Project and Object pages use your object's size only as a question: does the original's function end there? All of this has to be true, and all of it comes from the original and the mapping:
 
-- **The code ends there.** diffzilla follows the original's code from the function's start. The last instruction that it reaches ends at that place and doesn't run on, and no jump leads behind it into the fill. Every jump through a table is known, and there is no other jump through a pointer.
-- **Only fill follows**, up to the next function in the mapping or its recorded [jump tables](cli-mapping.md#jump-tables-in-front-of-functions). See [Padding after a symbol](#padding-after-a-symbol) for the fill. Nothing in the original refers to it.
-- **The next function is one.** Code of the original calls its address, or code or data points to it. A slot of a jump table doesn't count, and neither does a jump, because Watcom functions jump into each other.
-- **No other function is inside.** The mapping has none there, and nothing calls or points into the function, apart from its own jump tables. In an original without relocations, any four bytes that can be such an address count as a pointer.
+- **The code ends there.** diffzilla follows the original's code from the function's start. The last instruction that it reaches ends at that place, and no jump leads behind it into the fill. Every jump through a table is known. A function can run into the next one if that one starts right there, without fill. If assembler code jumps to an address that it calculates, the places in the function whose addresses it uses are followed too.
+- **Only fill follows**, up to the next function or its [jump tables](cli-mapping.md#jump-tables-in-front-of-functions). See [Padding after a symbol](#padding-after-a-symbol) for the fill. Nothing in the original refers to it.
+- **The next function is one.** One of these shows it:
+  - Code of the original calls its address, or code or data points to it. A slot of a jump table doesn't count, and neither does a jump, because Watcom functions jump into each other.
+  - It is in Watcom's list of functions to run when the program starts or ends.
+  - A function of your objects with that name matches the original in every byte and reference. It needs at least 16 bytes, or 4 if there is fill in front of it and nothing jumps there.
+- **No other function is inside.** The mapping has none there, and nothing calls or points into the function, apart from jump tables and the function's own code. In an original without relocations, any four bytes that can be such an address count as a pointer.
+
+The next function doesn't need a name in the mapping if a call, a pointer or the start list leads to it. This is common for the functions that Watcom makes to set up static objects.
+
+Bytes that only look like a jump or a call don't count. diffzilla follows the original's code from places that are certain, such as the entry point, and ignores what is in the middle of an instruction there. It also ignores a jump or call with a relocated address in it.
 
 The size on both sides also has to be the same. The result isn't stored: it changes with the mapping.
 
@@ -190,22 +197,28 @@ One size can be a byte too long. If a function runs into a separate function tha
 
 Other compilers put jump tables or exception handlers behind the code of a function, so there these signs don't prove its end.
 
-When a change to the mapping can help, the row has `size_missing`, and its tooltip says the same:
+A function whose size stays unknown has `size_missing`, and its tooltip says the same:
 
 | `size_missing.reason` | Meaning | What to do |
 |---|---|---|
 | `unnamed-bytes` | `bytes` bytes at `rva` are not fill and belong to nothing in the mapping. | If a function starts there, add it. |
 | `jump-tables` | The jump tables of the next function start at `rva` and are not recorded. | Record them with [symbol-leads](cli-mapping.md#symbol-leads). |
+| `next-tables` | The recorded [lead](mapping-records.md#symbol-lead) of the next function doesn't fit its code. | Correct the lead. |
+| `next-other` | The next symbol in the mapping is not a function. | Check its kind and its address. |
+| `fill-used` | Something at `rva` jumps, calls or points into the fill behind the function. | If a function starts in the fill, add it. |
 | `next-unclear` | The code at `rva` may call or point to the next function, but diffzilla can't follow the code there. | Add the function around `rva`, or its jump tables. |
-| `next-unused` | diffzilla found no call or pointer to the next function. | If you know the size, record it. |
-| `no-relocations` | diffzilla found no call to the next function. The original has no relocations, so pointers can't be found. | If you know the size, record it. |
+| `next-unused` | diffzilla found no call or pointer to the next function, and no function of your objects matches there. | Match the next function, or record the size if you know it. |
+| `no-relocations` | The same. The original has no relocations, so pointers can't be found. | Match the next function, or record the size if you know it. |
+| `name-inside` | The mapping has another function at `rva`, inside this one. | Check both addresses. |
+| `start-inside` | Something calls or points to `rva`, inside the function. | If a function starts there, add it. |
+| `inside-unclear` | The code at `rva` may call or point into the function, but diffzilla can't follow the code there. | Add the function around `rva`, or its jump tables. |
+| `own-tables` | The function's recorded lead doesn't fit its code. | Correct the lead. |
+| `code-unread` | diffzilla can't follow the function's code at `rva`. | Check the function's address, and record its jump tables. |
+| `code-ends-before` | All code that the function's start leads to ends at `rva`, before the end of your object's function. Often only other functions jump to the rest. | Record the size if you know it. |
+| `code-goes-on` | The original's code goes on behind `rva`, where your object's function ends. | Check the address of the next function, or add a missing one. |
+| `not-a-function` | The mapping doesn't say that a function starts at the symbol. | If one does, set the symbol's kind to function. |
 
-`next_name` and `next_rva` give the next function. A row without `size_missing` has another reason. Often the mapping can't change it, for example when a function runs into the next one. Check these in the mapping:
-
-- a function name inside the function
-- a data symbol directly behind it
-- a [lead](mapping-records.md#symbol-lead) of the function or the next one that is wrong
-- jump tables of the function itself that are not recorded
+`next_name` and `next_rva` give the next function. `next_name` is empty for a function without a name in the mapping.
 
 ### Layout findings
 
@@ -218,7 +231,7 @@ What does not fit becomes a **layout finding**, and nothing is changed for it: a
 | `fill_bytes` | The fill found after a row. |
 | `extent_settled_by_layout` | Whether the layout or the original's code settled the row's size. |
 | `extent_settled_by` | `layout`, `original-code`, or `sizes-and-bytes` for a size that the comparison itself settled. |
-| `size_missing` | What the mapping needs so that the original's code can settle the size. |
+| `size_missing` | Why the original's code can't settle the size, and where. |
 | `sizes_settled_by_layout` | In the summary: how many sizes the layout settled. |
 | `sizes_settled_by_original_code` | In the summary: how many sizes the original's code settled. |
 

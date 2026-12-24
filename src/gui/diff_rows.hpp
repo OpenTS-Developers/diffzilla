@@ -35,13 +35,17 @@ inline constexpr auto bytes_match_tip =
 inline QString bytes_match_tip_with(const QJsonObject& missing, std::uint32_t image_base)
 {
     const auto reason = missing["reason"].toString();
-    const auto next = missing["next_name"].toString().left(256).toHtmlEscaped();
+    const auto name = missing["next_name"].toString().left(256).toHtmlEscaped();
+    // Only the original's code shows some functions, so they have no name.
+    const auto next = name.isEmpty() ? QString("at %1").arg(va_text(static_cast<std::uint64_t>(missing["next_rva"].toInteger()), image_base)) : name;
     const auto at = va_text(static_cast<std::uint64_t>(missing["rva"].toInteger()), image_base);
     QString add;
     if (reason == "unnamed-bytes") {
         const auto bytes = missing["bytes"].toInteger();
-        add = QString("%1 at %2, in front of the next function %3, belong to nothing in the mapping. If a function starts there, add it.")
-                  .arg(bytes == 1 ? QStringLiteral("1 byte") : QString("%1 bytes").arg(bytes), at, next);
+        const auto amount = bytes == 1 ? QStringLiteral("1 byte") : QString("%1 bytes").arg(bytes);
+        if (!bytes) add = QString("The code at %1 belongs to nothing in the mapping. If a function starts there, add it.").arg(at);
+        else if (!missing.contains("next_rva")) add = QString("%1 at %2 belong to nothing in the mapping. If a function starts there, add it.").arg(amount, at);
+        else add = QString("%1 at %2, in front of the next function %3, belong to nothing in the mapping. If a function starts there, add it.").arg(amount, at, next);
     } else if (reason == "jump-tables")
         add = QString("The next function %1 has jump tables at %2. Record them: save the output of <b>diffzilla symbol-leads --preview</b>, "
                       "copy the rows you agree with into its <b>selected</b> array, and apply that file.").arg(next, at);
@@ -54,6 +58,34 @@ inline QString bytes_match_tip_with(const QJsonObject& missing, std::uint32_t im
     else if (reason == "no-relocations")
         add = QString("diffzilla found no call to the next function %1, so it could be a part of this one. The original has no "
                       "relocations, so pointers to it can't be found. If you know the size, enter it in <b>Size</b> on the Symbol tab.").arg(next);
+    else if (reason == "next-tables")
+        add = QString("The jump tables that the mapping has for the next function at %1 don't fit its code. Check its lead with "
+                      "<b>diffzilla symbol-leads --preview</b>.").arg(at);
+    else if (reason == "next-other")
+        add = QString("The next symbol in the mapping, %1, is not a function. Check its kind and its address.").arg(next);
+    else if (reason == "fill-used")
+        add = QString("Something at %1 jumps, calls or points to the bytes behind the function. If another function starts there, add it.").arg(at);
+    else if (reason == "name-inside")
+        add = QString("The mapping has another function at %1, inside this one. Check the addresses of both.").arg(at);
+    else if (reason == "start-inside")
+        add = QString("Something in the original calls or points to %1, inside this function. If another function starts there, add it.").arg(at);
+    else if (reason == "inside-unclear")
+        add = QString("The code at %1 may call or point into this function, but diffzilla can't follow the code there. "
+                      "Add the function around that place, or its jump tables, to the mapping.").arg(at);
+    else if (reason == "own-tables")
+        add = QString("The jump tables that the mapping has for this function don't fit its code. Check its lead with "
+                      "<b>diffzilla symbol-leads --preview</b>.");
+    else if (reason == "code-unread")
+        add = QString("diffzilla can't follow the function's code at %1. Check that the function starts at the right address and that its "
+                      "jump tables are recorded.").arg(at);
+    else if (reason == "code-ends-before")
+        add = QString("The code that diffzilla can follow from the function's start ends at %1, before the end of your object's function. "
+                      "If another function starts there, add it. If you know the size, enter it in <b>Size</b> on the Symbol tab.").arg(at);
+    else if (reason == "not-a-function")
+        add = QString("The mapping doesn't say that a function starts here. If one does, set the symbol's kind to function.");
+    else if (reason == "code-goes-on")
+        add = QString("The original's code goes on behind %1, where your object's function ends. Check the address of the next function, "
+                      "or whether one is missing.").arg(at);
     return add.isEmpty() ? QString(bytes_match_tip) : QString("%1<br>%2").arg(bytes_match_tip, add);
 }
 inline QString several_objects_tip(const QJsonObject& row, const QJsonObject& document)

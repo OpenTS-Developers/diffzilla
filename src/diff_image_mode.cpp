@@ -5093,19 +5093,33 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         // Where the layout doesn't settle a function's size, the original's own code and the next function can.
         std::vector<OriginalEndQuestion> questions;
         std::vector<std::size_t> asked;
+        const auto fill_alignment = toolchain_profile(model.toolchain()).function_fill.alignment;
         for (std::size_t n = 0; n < layout_rows.size(); ++n) {
             const auto& layout = layout_rows[n];
-            const auto& row = rows[layout_indices[n]];
+            auto& row = rows[layout_indices[n]];
             if (!layout.code || layout.neighbour_only || !layout.size || layout.size != layout.base_size || row.value("extent_confirmed", false)
                 || !row.value("analysis_complete", false)
                 || extent_class(static_cast<ExtentSource>(row["target_extent_source"].get<int>()), ExtentSide::Original) == ExtentClass::Stated) continue;
             const auto symbol = symbol_of.find(layout.symbol_id);
-            if (symbol == symbol_of.end() || symbol->second->kind != SymbolKind::Function || symbol->second->extent_start().value != layout.rva) continue;
+            if (symbol == symbol_of.end() || symbol->second->kind != SymbolKind::Function || symbol->second->extent_start().value != layout.rva) {
+                if (fill_alignment && json_text_is(row["state"], "bytes-match")) row["size_missing"] = {{"reason", "not-a-function"}};
+                continue;
+            }
             questions.push_back({layout.rva, symbol->second->rva->value, std::uint64_t{layout.rva} + layout.size});
             asked.push_back(n);
         }
-        if (!questions.empty() && toolchain_profile(model.toolchain()).function_fill.alignment) {
-            const auto ends = original_ends(model, image, *listing.table_leads(image, control), named_index(), questions, control);
+        if (!questions.empty() && fill_alignment) {
+            // A function that the original has unchanged starts where the mapping says, also when nothing calls it.
+            std::vector<SameFunction> same;
+            for (std::size_t n = 0; n < layout_rows.size(); ++n) {
+                const auto& layout = layout_rows[n];
+                const auto& row = rows[layout_indices[n]];
+                if (!layout.code || layout.neighbour_only || layout.size != layout.base_size || !row.value("analysis_complete", false)
+                    || !row["strict_percent"].is_number() || row["strict_percent"].get<double>() != 100) continue;
+                if (const auto symbol = symbol_of.find(layout.symbol_id); symbol != symbol_of.end() && symbol->second->kind == SymbolKind::Function)
+                    same.push_back({symbol->second->rva->value, layout.size - (symbol->second->rva->value - layout.rva)});
+            }
+            const auto ends = original_ends(model, image, *listing.table_leads(image, control), named_index(), questions, same, control);
             for (std::size_t n = 0; n < ends.size(); ++n) {
                 const auto& end = ends[n];
                 const auto& layout = layout_rows[asked[n]];
@@ -5114,7 +5128,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     if (end.fill) row["fill_bytes"] = end.fill;
                     confirm_size(row, layout.rva, layout.size, "original-code");
                 } else if (const auto reason = original_end_reason(end.end); !reason.empty()) {
-                    row["size_missing"] = {{"reason", reason}, {"next_name", end.next_name}, {"next_rva", end.next_rva}};
+                    row["size_missing"] = {{"reason", reason}};
+                    if (end.next_rva) row["size_missing"].update({{"next_name", end.next_name}, {"next_rva", end.next_rva}});
                     if (end.rva) row["size_missing"]["rva"] = end.rva;
                     if (end.bytes) row["size_missing"]["bytes"] = end.bytes;
                 }

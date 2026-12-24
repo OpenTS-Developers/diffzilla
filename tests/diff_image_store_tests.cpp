@@ -413,7 +413,7 @@ void every_key_part() {
 }
 // Version 26 also saves the nearest symbol at an address of a Watcom program.
 void results_saved_by_the_previous_report_version_are_compared_again() {
-    static_assert(d::image_mode_report_version == 33, "Update this test when the report version changes");
+    static_assert(d::image_mode_report_version == 34, "Update this test when the report version changes");
     Fixture f;
     const auto current = d::image_store_context(f.model, f.image, f.options, "test-tool");
     auto older = current; older.report_version = d::image_mode_report_version - 1;
