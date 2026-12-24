@@ -47,17 +47,20 @@ Each command saves the project as one change and prints its ID. If a round adds 
 
 You can start from the objects of a related program, such as an earlier version or a sister game built from the same source. Functions that didn't change get their names, usually fewer than with objects of the program itself.
 
-Such objects also have functions that the original doesn't have, and some of them look like others in it. For this reason a function is ticked only when something confirms it. Two things need your own check:
+Such objects also have functions that the original doesn't have, and some of them look like others in it. For this reason a function is ticked only when something confirms it. Check these yourself:
 
 - A function that has another name or other parameters in the original gets the name from your objects, because nothing in the original shows its real name.
 - A function that nothing confirms stays in the list. Compare what it calls before you accept it.
+
+A wrong name is rare, but it can still happen. Two classes made in the same way, such as two list classes, can have a run of short methods with the same code. If the original has both and your objects have only one, its names can go to the other class. Give the comparison as many objects of the other version as you have, and look at a name again if the functions around it belong to something else.
 
 ## Decide what is left
 
 When no new row is ticked, look at the unticked ones. Each is a suggestion to check by eye. To accept one, compare the function with the original at that address and change its `ticked` column to 1 before you import the file. A row with 0 in the `selectable` column can't be accepted.
 
-- **Nothing confirms that it is this function.** The row says what is missing. Look at the function that it calls there, or at the functions around the place.
-- **Several places have the same code.** Look at the functions around each place. Objects are linked one after another, and the functions of one object usually have the order of your source.
+- **Nothing confirms that it is this function.** The row says what is missing, and which functions of the same object are nearest. If they are close and in the order of your source, the name is probably right.
+- **The matching functions use only parts of a variable.** In another version, a part can be at another offset, and then the address is wrong. Look for code that uses the start of the variable.
+- **Several places have the same code.** Look at the functions that the row lists for each place. Objects are linked one after another, and the functions of one object usually have the order of your source.
 - **The code here is the most similar.** Your source differs from the original. Change the source until the code is the same, or accept the row and [fix the differences](compare-fixing.md) in the comparison.
 - **Nothing shows that a function starts here.** Check that the function before it ends at that address.
 - **Several objects have a static with the name.** A names list can add a name once, and nothing shows yet whose static it is. Define the function by hand in the mapper, in the module of its object.

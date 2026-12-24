@@ -241,7 +241,7 @@ locate _demo_switch: unmapped code at rva 0x1100, 100.0% similar
 
 | Row | Where it comes from | Ticked when |
 |---|---|---|
-| Name of a destination | A relocated field in a paired function or variable | The instruction around the field is the same, and all fields that use the name agree. The name of a string or a numeric constant also needs the same contents. |
+| Name of a destination | A relocated field in a paired function or variable | The instruction around the field is the same, and all fields that use the name agree. The name of a string or a numeric constant also needs the same contents. A variable needs a field that leads to its start, a symbol of the mapping there, or the same contents: at least 16 bytes, 4 of them not zero. |
 | Name of a function, with `--locate` | The code of a function with no pair | See below. |
 | Size of a variable | The definition in the object | The mapping has the variable without a size, the object states where it ends, and the contents agree. |
 | Second name | Another external name at the same place in the object | At least 4 equal bytes that no relocation covers, not all zero. |
@@ -261,13 +261,16 @@ A function found by its code is ticked when all of these are true:
 | A neighbour | The function next to it in the object has a name in the mapping, and is next to it in the original too. |
 | Everything it refers to | Each destination has the same name in the mapping, the same contents, or the same code, or was found in this run. The function and the found functions next to it have at least 64 equal bytes that no relocation covers. |
 | The amount of code | The function and the found functions next to it have at least 128 such bytes. |
+| The order in the object | The nearest functions of the mapping before and after the place are both in the object, with this function between them, and the function has at least one relocated field. |
 
-A field that leads to different code than in your objects confirms nothing, and the function is not ticked until the mapping has that name. Nor is an instance of a template on its own, because instances for other types often have the same code: a neighbour has to confirm it. `reason` says what is missing. A later round can tick the row, when the mapping has more names.
+A field that leads to different code than in your objects confirms nothing. Only the order in the object can then confirm the function, until the mapping has that name. An instance of a template, or a destructor that also deletes, needs a neighbour or the order too, because such functions often have the same code for other types. The helpers that the compiler adds to every object, such as `??_G` or the array helpers of Microsoft's compiler, do not count as neighbours or as code.
+
+`reason` says what is missing, and which functions of the same object are nearest to the place. Of a ticked row it says what confirmed it. A later round can tick more rows, when the mapping has more names.
 
 For a function that is not found this way, up to three places with the same code are listed, or the most similar place from [Locate](#locate). None of them is ticked. `address` is where the function starts, after a jump table in front of it.
 
-- **Static names.** `binding` is `local` for a static. A static that several objects define, or a name that is static in one object and external in another, is not ticked.
-- **One name at two addresses** is not ticked.
+- **Static names.** `binding` is `local` for a static. A static that several objects define, or a name that is static in one object and external in another, is not ticked. Nor is a static that relocations of two modules lead to, or of a module that is not its object's, because `names-list` skips it.
+- **One name at two addresses** is not ticked. If several objects have a function with the same name and code, they share one row.
 - **Mapped symbols.** A row that would rename a symbol needs `--rename-ticked` in `names-list`. A rename found only by code is not ticked. The binding of a mapped symbol is not proposed.
 - **Changed inputs.** `names-list` refuses rows whose object or mapping changed after the file was written.
 - **Objects of another version.** The code of a function that has not changed is the same, so the names of a related program can be used. A function that has another name or other parameters in that version is proposed with the name of your object.
