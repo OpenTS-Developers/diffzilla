@@ -2108,7 +2108,9 @@ class GuiImageDiffTests final : public QObject
         // A unit nothing could score is listed apart, and never counted as zero.
         QVERIFY2(totals->text().contains("1 object with no score"), qPrintable(totals->text()));
         QVERIFY2(totals->text().contains("0 of 0 functions"), qPrintable(totals->text()));
-        QTRY_VERIFY_WITH_TIMEOUT(!object_tree->find("unit.obj").data(ObjectTreeModel::ScoreRole).isValid(), 15000);
+        // The workspace still shows the open object's last score, marked as missing.
+        QTRY_VERIFY_WITH_TIMEOUT(object_tree->find("unit.obj").data(ObjectTreeModel::FactsRole).toJsonObject()["missing"].toBool(), 15000);
+        QCOMPARE(object_tree->find("unit.obj").data(ObjectTreeModel::ScoreRole).toDouble(), 100.0);
         QVERIFY(!mapper.session().info().dirty);
         // The last refresh is kept as local state and shown again after reopening.
         const auto saved = configured / ".local" / "diffzilla" / "diff" / "match-report.json";

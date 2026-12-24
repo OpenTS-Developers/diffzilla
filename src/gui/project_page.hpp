@@ -70,6 +70,10 @@ class ProjectPage final : public QWidget
     bool affected_only() const { return affected_only_; }
     bool project_scores_out_of_date() const { return project_scores_out_of_date_; }
     void set_focused_object(QString path = {}, QString member = {});
+    // The path of the object the workspace has open, on any page. Its last comparison stays when the object is missing.
+    void set_open_object(std::function<QString()> path) { open_object_ = std::move(path); }
+    // After a failed build, missing objects are the build's fault, so a refresh by hand does not drop them either.
+    void set_build_failed(bool failed) { build_failed_ = failed; }
     void refresh_everything();
     bool run_in_flight() const;
     bool comparison_queued_or_running() const;
@@ -160,6 +164,9 @@ class ProjectPage final : public QWidget
     std::optional<diff::ImageObjectStamp> focused_stamp_;
     std::filesystem::path focused_file_;
     QString focused_path_, focused_member_;
+    std::function<QString()> open_object_;
+    bool build_failed_ = false;
+    std::set<std::string, std::less<>> expected_objects(const QString& scope, bool by_hand) const;
     void advance_inputs(bool retain_inputs = false, bool retain_normalization = false);
     void stop_runs();
     void drive_runs();

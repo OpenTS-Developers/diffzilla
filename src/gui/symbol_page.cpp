@@ -1969,6 +1969,8 @@ void SymbolPage::update_chrome()
     const bool rebuilt_only=one_side_==OneSide::RebuiltOnly;
     const auto* scored=result_&&one_side_==OneSide::None?&diff::scored_result(*result_):nullptr;
     const bool previous_build=build_failure_here()&&!build_active_;
+    // The diff on the page is of an object that is missing or cannot be read now.
+    const bool earlier=!object_problem_.isEmpty()&&result_;
     build_chip_->setVisible(build_active_);
     build_chip_->setText(output_reads().waiting_for_outside_compile() ? QStringLiteral("Compile in progress") : QStringLiteral("Build in progress"));
     const bool mapping_source = view_->source() == static_cast<int>(DiffTargetSource::Applied);
@@ -2016,12 +2018,19 @@ void SymbolPage::update_chrome()
         }
     }
     banner_->set_error(failed || previous_build);
-    auto banner_message = active && previous_build ? QStringLiteral("The build failed. This comparison still uses the object from before it")
+    const bool cancelled = previous_build && build_panel_ && build_panel_->cancelled();
+    const auto build_end = cancelled ? QStringLiteral("The build was cancelled") : QStringLiteral("The build failed");
+    auto banner_message = earlier && previous_build
+            ? (object_missing_
+                   ? QString("%1 and %2 is missing. This diff is from before the build").arg(build_end, file)
+                   : QString("%1. This diff is from before the build").arg(build_end))
+        : active && previous_build ? build_end + ". This comparison still uses the object from before it"
+        : earlier && compared_at_.isValid() && !build_active_ ? said + QString("\nThis diff is the comparison from %1").arg(compared_at_.toString("HH:mm:ss"))
         : provisional ? QString("Provisional: this function compared alone at %1. Comparing the whole object…")
                             .arg(compared_at_.toString("HH:mm:ss"))
         : said;
     // The first error is what to fix, so it comes right after the build's sentence.
-    if (previous_build && !build_error_text_.isEmpty())
+    if (previous_build && !cancelled && !build_error_text_.isEmpty())
         banner_message += (banner_message.isEmpty() ? QString{} : banner_message.back().isPunct() ? QString("\n") : QString(".\n")) + build_error_text_;
     if (!mask_warnings.isEmpty()) {
         if (failed || previous_build || needs_object) banner_message += '\n' + mask_warnings.join('\n');
@@ -2155,7 +2164,11 @@ void SymbolPage::build_active_changed(bool active)
         set_status(output_reads().waiting_for_outside_compile() ? output_reads().wait_text() + " This still shows the object from before it."
                                                                       : QStringLiteral("Building. This still shows the object from before the build."));
         actions();
-    } else if (!reads_suspended_) reload_inputs();
+        return;
+    }
+    // Nothing watched the object during the build. One the build deleted is not the object compared here.
+    if (project_row_ && !network_path(path_) && !QFileInfo::exists(path_)) object_changed_ = true;
+    if (!reads_suspended_) reload_inputs();
     else { refresh_on_focus_ = true; set_status("The build ended. This refreshes when you come back to diffzilla.", true); actions(); }
 }
 
@@ -3193,8 +3206,19 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
     qsizetype same = -1;
     if (const auto& identity = project_row_basis_->facts; identity["state"] != "not-built") {
         const auto scope = frame->document["comparison_scope"].toObject();
-        const auto member = scope.isEmpty() ? identity["member_identity"] : scope["member_identity"];
-        same = same_symbol_row(*frame, identity, identity["input"].toString(), member.toString());
+        const auto path = identity["input"].toString();
+        const auto member = scope.isEmpty() ? current_member(*frame, path, identity["member_identity"].toString(),
+                                                             identity["member_name"].toString())
+                                            : scope["member_identity"].toString();
+        // Without the object there is nothing to compare or to look the symbol up in. The last diff stays.
+        if (const auto problem = input_read_problem(*frame, path, member)) {
+            object_problem_ = problem.text;
+            object_missing_ = problem.kind == InputReadProblem::Kind::Missing;
+            set_status(object_problem_, true);
+            actions();
+            return;
+        }
+        same = same_symbol_row(*frame, identity, path, member);
         // The mapping no longer pairs the definition; the definition alone would show an empty diff. The workspace
         // shows what the original can pair with in place of this page, as for a symbol gone from its object. While
         // the page is still on screen its last diff stays; once the list replaces it, the comparison is let go.
@@ -3459,7 +3483,7 @@ void SymbolPage::compare_open_row_directly(bool read_object)
         self->one_side_ = OneSide::None;
         self->displayed_base_symbol_ = same_object ? std::optional(done.actual_base) : std::nullopt;
         self->displayed_request_ = self->request_;
-        self->object_changed_ = false;
+        self->object_changed_ = false; self->object_problem_.clear();
         if (built->isValid()) self->base_built_ = *built;
         self->provisional_shown_ = true;
         self->compared_at_ = QTime::currentTime();
@@ -3629,6 +3653,7 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
             }
         }
         self->displayed_project_row_ = row;
+        self->object_problem_.clear();
         self->capture_ = *input;
         if (row->comparison.valid() && row->facts["strict_percent"].isDouble()) {
             auto local_scores = std::make_shared<UnitSymbolScores>(**scores);
@@ -4137,7 +4162,7 @@ void SymbolPage::drop_held_rows()
 }
 void SymbolPage::clear_comparison()
 {
-    held_rows_ = false;
+    held_rows_ = false; object_problem_.clear();
     displayed_project_row_.reset();
     provisional_shown_ = false; status_->setProperty("provisional", false); compared_at_ = {};
     ++provisional_request_;
@@ -4364,7 +4389,7 @@ void SymbolPage::remember_pair()
 }
 bool SymbolPage::current() const
 {
-    if(loading_||!base_||!base_problem_.isEmpty())return false;
+    if(loading_||!base_||!base_problem_.isEmpty()||(!object_problem_.isEmpty()&&!package_source()))return false;
     if (package_source()) return result_ && capture_.input && capture_.source == DiffTargetSource::Package
         && request_ == displayed_request_ && !loading_ && !package_loading_ && package_ && package_ == displayed_package_;
     return result_ && capture_.input && request_ == displayed_request_ && !session_.busy()

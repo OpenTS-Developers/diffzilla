@@ -65,6 +65,8 @@ class BuildPanel final : public QWidget
     // True while Build when a source file changes is watching.
     bool watching_sources() const noexcept { return bool(source_watcher_); }
     QString status_text() const;
+    // The last build ended because it was cancelled.
+    bool cancelled() const { return cancelled_; }
     // The last build's first error, when its command ran and exited with an error code; and everything the Output
     // tab shows. A cancelled or timed-out build has no first error: its status says what happened.
     std::optional<FirstBuildError> first_error() const;
@@ -139,7 +141,7 @@ class BuildPanel final : public QWidget
     BuildProjectContext project_;
     bool project_ready_ = false;
     // The last build ran to the end and its command returned a non-zero exit code.
-    bool exit_code_failure_ = false;
+    bool exit_code_failure_ = false, cancelled_ = false;
     std::optional<std::string> built_unit_;
     // The build that is waiting for the output readers or running.
     struct Launch {

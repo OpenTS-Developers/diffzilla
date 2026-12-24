@@ -195,6 +195,9 @@ struct ImageModeOptions {
     std::string previous_focus_inventory;
     // Retry only these pending files at the stamps observed by the caller.
     std::map<std::string, ImageObjectStamp, std::less<>> retry_writing;
+    // Relative paths of files the caller still shows results for. One that is no longer on disk is reported
+    // with the unfinished inputs, so its functions do not count as absent from your objects.
+    std::set<std::string, std::less<>> expected_objects;
     // Immutable old inputs stay shared while their replacement is captured.
     ImageInputSnapshot previous_inputs;
     // Completed pre-finishing fragments. Independent of COFF and detail retention.

@@ -1496,6 +1496,7 @@ void BuildPanel::poll()
                           result->status == detail::ProcessStatus::Failed) &&
                          result->exit_code && *result->exit_code != 0;
     state_->keep_failure_message = !success;
+    cancelled_ = !error && result && result->status == detail::ProcessStatus::Cancelled;
     const auto check = result ? result->program_check : detail::ProgramCheckFailure::None;
     if (error)
         status_->setText("Build failed: " + error_text(error));

@@ -428,6 +428,9 @@ private:
     QString base_built_path_, compared_score_, score_change_;
     std::string compared_symbol_;
     bool base_rebuilt_ = false, build_failed_ = false, build_finished_ = false, object_unchanged_ = false;
+    // Why the object of the open row cannot be compared now. The rows on the page are an earlier comparison then.
+    QString object_problem_;
+    bool object_missing_ = false;
     QListWidget* symbols_ = nullptr;
     QTabBar* sidebar_tabs_ = nullptr;
     QListWidget* units_list_ = nullptr;

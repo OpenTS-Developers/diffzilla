@@ -211,6 +211,12 @@ void ProjectSymbolRows::append(QJsonObject row)
     extra_.append(row);
 }
 
+void ProjectSymbolRows::replace_extra(qsizetype n, QJsonObject row)
+{
+    row["_native_row"] = row.contains("writing_problem") ? QJsonValue(-1) : QJsonValue(n);
+    extra_.replace(n - native_.size(), row);
+}
+
 QJsonArray ProjectSymbolRows::to_array() const
 {
     QJsonArray result;
@@ -413,6 +419,15 @@ void describe_ranges(ImageDiffFrame& frame, const NativeTaskControl& control)
     frame.overview = describe(std::move(overview));
     frame.effective_overview = describe(std::move(effective));
 }
+// Saved results can be of the folder without an object that is missing now. They would drop its last comparison.
+bool expected_objects_present(const diff::ImageModeOptions& options, const NativeTaskControl& control)
+{
+    return !options.rebuilt_root || std::ranges::all_of(options.expected_objects, [&](const auto& path) {
+        diffzilla::detail::task_checkpoint(&control);
+        std::error_code error;
+        return std::filesystem::exists(*options.rebuilt_root / native_path(text(path)), error);
+    });
+}
 void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& report, const NativeTaskControl& control,
                         const ImageDiffFrame* previous = nullptr, std::string_view relabel_base = {},
                         const std::shared_ptr<ProjectRunTimes>& times = {}, bool use_previous_document = false)
@@ -450,8 +465,27 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
     stage.stop();
     ProjectRunTimer projection(times, "frame projection");
     frame.symbols = use_previous_document ? previous->symbols : ProjectSymbolRows(frame.document, control);
-    if (report.writing_pending) {
-        const auto pending = frame.document["writing_inputs"].toArray();
+    auto pending = frame.document.value("writing_inputs").toArray();
+    if (previous && !use_previous_document && previous->selection_scope == frame.selection_scope) {
+        // An object that cannot be read now shows its last comparison too, as one that is missing does.
+        QHash<QString, QString> unreadable;
+        for (const auto& value : frame.document.value("rejected_inputs").toArray())
+            if (const auto row = value.toObject(); !row["member_identity"].isString())
+                unreadable.insert(row["path"].toString(), row["error"].toString());
+        QSet<QString> compared;
+        for (const auto& value : previous->document["inputs"].toArray())
+            compared.insert(value.toObject()["path"].toString());
+        for (auto at = unreadable.cbegin(); at != unreadable.cend(); ++at)
+            if (compared.contains(at.key()) && frame.options.expected_objects.contains(utf8(at.key())))
+                pending.append(QJsonObject{{"path", at.key()}, {"locked", false}, {"unreadable", true},
+                    {"writing_problem", at.key() + " could not be read: " + at.value()}});
+        if (!pending.isEmpty()) {
+            frame.document["writing_inputs"] = pending;
+            if (!frame.options.focus_object)
+                frame.complete_document = previous->complete_document ? previous->complete_document : std::optional(previous->document);
+        }
+    }
+    if (!pending.isEmpty()) {
         auto inputs = frame.document["inputs"].toArray();
         auto workspace = frame.document["workspace"].toObject();
         auto objects = workspace["objects"].toObject();
@@ -460,31 +494,68 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
             object_rows.append(inputs.size());
             inputs.append(input);
         };
-        QHash<QString, QString> reasons;
-        for (const auto& value : pending) {
+        QHash<QString, QJsonObject> reasons;
+        for (const auto& value : std::as_const(pending)) {
             const auto item = value.toObject();
-            reasons.insert(item["path"].toString(), item["writing_problem"].toString());
+            reasons.insert(item["path"].toString(), item);
         }
+        const auto mark = [](QJsonObject& facts, const QJsonObject& reason) {
+            facts["scores_out_of_date"] = true;
+            facts["writing_problem"] = reason["writing_problem"];
+            for (const auto* kind : {"missing", "unreadable"}) {
+                if (reason[kind].toBool()) facts[kind] = true;
+                else facts.remove(kind);
+            }
+        };
+        // A comparison of one object shows the earlier results of that object only.
+        const auto shows_earlier = [&](const QString& path) {
+            return reasons.contains(path) && (!frame.options.focus_object || text(frame.options.focus_object->first) == path);
+        };
         QSet<QString> retained;
         if (previous && previous->selection_scope == frame.selection_scope) {
+            // The run lists the symbols of an object it could not read as not in any object. Their last rows
+            // replace those rows.
+            QHash<QString, qsizetype> absent;
+            for (qsizetype n = frame.symbols.native_count(); n < frame.symbols.size(); ++n)
+                if (const auto row = frame.symbols.at(n).toObject();
+                    !row["input"].isString() && !row["symbol_id"].toString().isEmpty())
+                    absent.insert(row["symbol_id"].toString(), n);
+            QSet<QString> shown;
             QHash<qsizetype, qsizetype> row_indices;
             for (qsizetype n = 0; n < previous->symbols.size(); ++n) {
                 diffzilla::detail::task_checkpoint(&control);
                 auto row = previous->symbols.at(n).toObject();
                 const auto path = row["input"].toString();
-                if (!reasons.contains(path)) continue;
+                if (!shows_earlier(path)) continue;
+                mark(row, reasons.value(path));
+                const auto symbol = row["symbol_id"].toString();
+                if (const auto at = symbol.isEmpty() ? absent.end() : absent.find(symbol); at != absent.end()) {
+                    row_indices.insert(n, *at);
+                    frame.symbols.replace_extra(*at, row);
+                    absent.erase(at);
+                    shown.insert(symbol);
+                    continue;
+                }
                 row_indices.insert(n, frame.symbols.size());
-                row["scores_out_of_date"] = true;
-                row["writing_problem"] = reasons.value(path);
                 frame.symbols.append(row);
+            }
+            if (!shown.isEmpty()) {
+                auto list = workspace["not_in_any_object"].toObject();
+                QJsonArray rows;
+                for (const auto& value : list["rows"].toArray())
+                    if (!shown.contains(value.toObject()["symbol_id"].toString()))
+                        rows.append(value);
+                list["rows"] = rows;
+                if (list["count"].isDouble())
+                    list["count"] = rows.size();
+                workspace["not_in_any_object"] = list;
             }
             for (const auto& value : previous->document["inputs"].toArray()) {
                 auto input = value.toObject();
                 const auto path = input["path"].toString();
-                if (!reasons.contains(path)) continue;
+                if (!shows_earlier(path)) continue;
                 retained.insert(path);
-                input["writing_problem"] = reasons.value(path);
-                input["scores_out_of_date"] = true;
+                mark(input, reasons.value(path));
                 auto figures = input["figures"].toObject();
                 auto groups = figures["workspace"].toObject();
                 for (const auto* group : {"code", "data", "no_pair", "not_in_original"}) {
@@ -502,15 +573,17 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
             }
         }
         for (auto at = reasons.cbegin(); at != reasons.cend(); ++at)
-            if (!retained.contains(at.key()))
-                add_input(QJsonObject{{"path", at.key()}, {"display_path", at.key()}, {"origin", "object"},
-                                      {"writing_problem", at.value()}, {"scores_out_of_date", true}});
+            if (!retained.contains(at.key())) {
+                QJsonObject input{{"path", at.key()}, {"display_path", at.key()}, {"origin", "object"}};
+                mark(input, at.value());
+                add_input(input);
+            }
         frame.document["inputs"] = inputs;
-        if (previous && !retained.isEmpty() && previous->document["summary"].isObject()) {
-            // While existing objects are being written, show the last complete project totals.
+        if (previous && !frame.options.focus_object && !retained.isEmpty() && previous->document["summary"].isObject()) {
+            // While existing objects are being written, missing or unreadable, show the last complete project totals.
             const auto run = frame.document["summary"].toObject();
             auto totals = previous->document["summary"].toObject();
-            for (const auto* key : {"inputs", "unreadable", "complete"})
+            for (const auto* key : {"inputs", "unreadable", "rejected_inputs", "complete"})
                 if (run.contains(key)) totals[key] = run[key];
             frame.document["summary"] = totals;
         }
@@ -887,7 +960,8 @@ void ProjectPage::retry_pending_writes()
                 scores_->blocked_inputs_.erase(file);
             QStringList pending;
             for (const auto& item : (*result)->document["writing_inputs"].toArray())
-                pending.push_back(item.toObject()["path"].toString());
+                if (input_being_written(item.toObject()))
+                    pending.push_back(item.toObject()["path"].toString());
             remember_pending_writes(*result, pending);
             inputs_changed_ = false;
             adopt_frame(std::move(*result), request);
@@ -1224,6 +1298,8 @@ void ProjectScores::drive(ProjectPage& page)
     const auto label_basis = kind == Job::Prepare ? frame_ : nullptr;
     const auto focus_basis = kind == Job::Prepare && slot->options.focus_object
         ? retained_focused_frame(text(slot->options.focus_object->first), text(slot->options.focus_object->second)) : nullptr;
+    const auto earlier_focus = slot->options.focus_object
+        ? retained_focused_frame(text(slot->options.focus_object->first), text(slot->options.focus_object->second)) : nullptr;
     const bool allow_kept = allow_kept_;
     const bool workspace = page.property("workspacePage").toBool();
     runs_->active = slot;
@@ -1231,7 +1307,7 @@ void ProjectScores::drive(ProjectPage& page)
     QPointer<ProjectPage> self(&page);
     runner_->submit(
         [self, slot, kind, replay, report_replay, original_context, completed, sources = std::move(sources),
-         source_limit, previous_stamp, published, label_basis, focus_basis, allow_kept, focused = &focused_, blocked = blocked_inputs_,
+         source_limit, previous_stamp, published, label_basis, focus_basis, earlier_focus, allow_kept, focused = &focused_, blocked = blocked_inputs_,
          limit = write_wait_limit_, times = run_times_, use_image_store = use_image_store_, workspace](std::stop_token) {
             ProjectRunTimer timer(times, kind == Job::Prepare ? "prepare" : kind == Job::ReportReplay ? "replay report" : kind == Job::Replay ? "replay object" : "compare");
             NativeTaskControl control;
@@ -1466,7 +1542,8 @@ void ProjectScores::drive(ProjectPage& page)
                     if (allow_kept && slot->unsettled.empty() && blocked.empty())
                         if (auto kept = slot->store->load(true, &control, !frame->unsaved_mapping, parsed_report,
                                                           &frame->capture.revision, &stamp_root);
-                            kept && stored_inputs_current(*kept, slot->options, control, frame->capture.revision)) {
+                            kept && stored_inputs_current(*kept, slot->options, control, frame->capture.revision) &&
+                            expected_objects_present(slot->options, control)) {
                             frame->from_disk = true;
                             if (times && kept->module_labels_replayed) times->add("saved module labels", {});
                             const bool same_report = kept->relabel_base_mapping_digest.empty() && published &&
@@ -1509,6 +1586,11 @@ void ProjectScores::drive(ProjectPage& page)
                     published->options.rebuilt_object == slot->options.rebuilt_object &&
                     published->document["writing_inputs"].toArray().isEmpty())
                     slot->options.load_previous_report = [document = published->document, times](const NativeTaskControl* control) {
+                        const ProjectRunTimer timer(times, "read report history");
+                        return project_report_history(document, control);
+                    };
+                else if (!slot->options.focus_object && published && published->complete_document)
+                    slot->options.load_previous_report = [document = *published->complete_document, times](const NativeTaskControl* control) {
                         const ProjectRunTimer timer(times, "read report history");
                         return project_report_history(document, control);
                     };
@@ -1628,7 +1710,9 @@ void ProjectScores::drive(ProjectPage& page)
                     frame->comparisons_computed = 0;
                     frame->normalizations_computed = 0;
                 } else {
-                    complete_run_frame(*frame, report, control, slot->options.focus_object ? nullptr : published.get(), {}, times);
+                    // A comparison of one object needs earlier results only when that object cannot be read.
+                    complete_run_frame(*frame, report, control, slot->options.focus_object && earlier_focus ? earlier_focus.get()
+                                                                                                            : published.get(), {}, times);
                 }
                 frame->scores_generation = slot->basis->capture.generation;
                 if (slot->options.focus_object) {
@@ -1794,6 +1878,9 @@ void ProjectScores::drive(ProjectPage& page)
                         if (!pending.isEmpty()) {
                             for (const auto& value : pending) {
                                 const auto item = value.toObject();
+                                // The file watcher sees a missing or unreadable object change. Nothing polls it.
+                                if (!input_being_written(item))
+                                    continue;
                                 paths.append(item["path"].toString());
                                 problems.append(item["writing_problem"].toString());
                                 if (item["locked"].toBool() && slot->options.rebuilt_root) {
@@ -1804,7 +1891,7 @@ void ProjectScores::drive(ProjectPage& page)
                                 }
                             }
                             self->remember_pending_writes(slot->complete, paths);
-                            if (self->frame_ && slot->complete->document["summary"].toObject()["inputs"].toInteger() == 0) {
+                            if (!paths.isEmpty() && self->frame_ && slot->complete->document["summary"].toObject()["inputs"].toInteger() == 0) {
                                 self->inputs_changed_ = true;
                                 self->mark_outputs_changed(paths);
                                 const auto message = problems.join(u'\n');
@@ -1840,6 +1927,8 @@ void ProjectScores::drive(ProjectPage& page)
                             const auto scope = slot->complete->document["comparison_scope"].toObject();
                             self->status_->setText(!scope["peer_inventory_complete"].toBool()
                                 ? "Some objects could not be checked. The open object scores may be out of date."
+                                : input_read_problem(*slot->complete, text(focus->first), text(focus->second))
+                                    ? "The open object could not be compared. Its last scores are shown."
                                 : slot->focus_proven ? "The open object scores are unchanged." : "Open object compared.");
                             emit scores->changed();
                             // The default mode compared the rebuilt open object first. The project follows.
@@ -2250,16 +2339,57 @@ bool lost_pair(const QJsonObject& old, const QJsonObject& now)
     return !old["symbol_id"].toString().isEmpty() && now["base_symbol_index"].isDouble() &&
            now["symbol_id"].toString().isEmpty();
 }
-QString input_writing_problem(const ImageDiffFrame& frame, const QString& path, const QString& member)
+bool input_being_written(const QJsonObject& pending)
 {
-    for (const auto* list : {"writing_inputs", "inputs"})
-        for (const auto& value : frame.document[list].toArray()) {
-            const auto input = value.toObject();
-            if (input["path"].toString() == path && input["member_identity"].toString() == member &&
-                input.contains("writing_problem"))
-                return input["writing_problem"].toString();
+    return !pending["missing"].toBool() && !pending["unreadable"].toBool();
+}
+QString input_problem_label(const QJsonObject& facts)
+{
+    return facts["missing"].toBool() ? QString("missing") : facts["unreadable"].toBool() ? QString("unreadable")
+                                                                                          : QString("being written");
+}
+InputReadProblem input_read_problem(const ImageDiffFrame& frame, const QString& path, const QString& member)
+{
+    using Kind = InputReadProblem::Kind;
+    // A pending entry is for the whole file, so for every member of a library.
+    for (const auto& value : frame.document["writing_inputs"].toArray())
+        if (const auto input = value.toObject(); input["path"].toString() == path)
+            return {input["missing"].toBool() ? Kind::Missing : input["unreadable"].toBool() ? Kind::Unreadable : Kind::Writing,
+                    input["writing_problem"].toString()};
+    bool file = false;
+    for (const auto& value : frame.document["inputs"].toArray())
+        if (const auto input = value.toObject(); input["path"].toString() == path) {
+            file = true;
+            if (input["member_identity"].toString() == member)
+                return {};
         }
-    return {};
+    for (const auto& value : frame.document["rejected_inputs"].toArray())
+        if (const auto row = value.toObject(); row["path"].toString() == path &&
+            (!row["member_identity"].isString() || row["member_identity"].toString() == member))
+            return {Kind::Unreadable, path + " could not be read: " + row["error"].toString()};
+    if (file && !member.isEmpty())
+        return {Kind::Missing, "This object is not in " + path + " now. Build it to compare it again."};
+    return {Kind::Missing, path + " is not in this comparison. Build it to compare it again."};
+}
+QString current_member(const ImageDiffFrame& frame, const QString& path, const QString& member, const QString& name)
+{
+    if (member.isEmpty() || name.isEmpty())
+        return member;
+    QString same;
+    qsizetype matches = 0;
+    for (const auto& value : frame.document["inputs"].toArray()) {
+        const auto input = value.toObject();
+        if (input["path"].toString() != path)
+            continue;
+        const auto identity = input["member_identity"].toString();
+        if (identity == member)
+            return member;
+        if (input["member_name"].toString() == name) {
+            same = identity;
+            ++matches;
+        }
+    }
+    return matches == 1 ? same : member;
 }
 namespace {
 // A focused result is mostly its symbol details, its one object and its report, which is also parsed into the

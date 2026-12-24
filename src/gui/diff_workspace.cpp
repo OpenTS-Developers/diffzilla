@@ -276,7 +276,7 @@ class WorkspaceTable final : public QAbstractTableModel
         {
 
             if (key == "state" && out_of_date)
-                return writing ? QString("being written") : QString("out of date");
+                return writing ? input_problem_label(row) : QString("out of date");
             if (key == "rva")
                 return value.isDouble() ? QString("0x%1").arg(value.toInteger() + image_base, 8, 16, QChar('0'))
                                         : QString{};
@@ -741,6 +741,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                 });
     }
     project_ = new ProjectPage(context_, navigate_, *this, bridge, 512ull * 1024 * 1024);
+    project_->set_open_object([this] { return object_path_; });
     project_tables_->addWidget(project_);
     pages_->addWidget(project_container_);
     auto *project_commands = new QHBoxLayout;
@@ -924,7 +925,8 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     });
     pages_->addWidget(object_);
     object_->open = [this](auto facts) {
-        open_row(context_->project_scores()->row(current_object_frame(), facts));
+        if (!show_open_diff(facts))
+            open_row(context_->project_scores()->row(current_object_frame(), facts));
     };
     object_->apply_name = [this](auto facts) { run_row_action("diffApplyNames", std::move(facts)); };
     object_->refresh = [this] { project_->findChild<QAction *>("imageDiffRefreshAction")->trigger(); };
@@ -1515,6 +1517,18 @@ void DiffWorkspace::set_size(Size size)
     update_object_review_actions();
     start_current_page();
 }
+bool DiffWorkspace::show_open_diff(const QJsonObject& facts)
+{
+    // A row of an object that is missing or being written opens nothing, except the diff that is still on the
+    // Symbol page.
+    if (!facts.contains("writing_problem") || !symbol_->has_comparison() || symbol_gone_ || selected_.isEmpty())
+        return false;
+    for (const auto* key : {"input", "member_identity", "name_sha256", "symbol_id", "base_symbol_index"})
+        if (facts[key] != selected_[key])
+            return false;
+    set_size(Symbol);
+    return true;
+}
 bool DiffWorkspace::open_row(std::shared_ptr<const ProjectScoreRow> row)
 {
     row_action_.reset();
@@ -1574,6 +1588,7 @@ void DiffWorkspace::update_object_frame()
         const auto input = value.toObject();
         if (input["path"] == object_path_ && input["member_identity"].toString() == member)
         {
+            object_member_name_ = input["member_name"].toString();
             const auto path = frame->options.rebuilt_root ? *frame->options.rebuilt_root / native_path(object_path_)
                                                           : *frame->options.rebuilt_object;
             symbol_->set_workspace_object(QString::fromStdU16String(path.u16string()), input["unit_id"].toString(),
@@ -1590,6 +1605,7 @@ void DiffWorkspace::clear_selection(bool keep_review)
     project_->set_focused_object();
     object_path_.clear();
     object_member_.clear();
+    object_member_name_.clear();
     object_frame_.reset();
     direct_object_path_.clear();
     symbol_gone_ = false;
@@ -1687,7 +1703,10 @@ void DiffWorkspace::refresh_tree()
     queue_summary();
     if (current && !object_path_.isEmpty())
     {
+        follow_library_member(*current);
         if (model_->find(object_path_, object_member_).isValid()) {
+            object_gone_->hide();
+            sizes_[Object]->setEnabled(true);
             update_object_frame();
             update_tree_action();
         }
@@ -1716,6 +1735,21 @@ void DiffWorkspace::refresh_tree()
             open_object(input["path"].toString(), input["member_identity"].toString());
         }
     }
+}
+void DiffWorkspace::follow_library_member(const ImageDiffFrame& frame)
+{
+    // A rebuilt library gives the open member a new identity.
+    if (object_member_.isEmpty() || model_->find(object_path_, object_member_).isValid())
+        return;
+    const auto member = current_member(frame, object_path_, object_member_, object_member_name_);
+    if (member == object_member_ || !model_->find(object_path_, member).isValid())
+        return;
+    if (!selected_.isEmpty() && selected_["input"].toString() == object_path_)
+        selected_["member_identity"] = member;
+    object_member_ = member;
+    object_->follow_member(member);
+    if (size_ == Object || (size_ == Symbol && !selected_.isEmpty()))
+        project_->set_focused_object(object_path_, object_member_);
 }
 std::shared_ptr<const ImageDiffFrame> DiffWorkspace::frame() const
 {
@@ -1917,7 +1951,13 @@ void DiffWorkspace::update_build_notice()
     }
     else if (!current && failed_build_scores_.isEmpty())
         failed_build_scores_ = " No project scores are shown. Comparing again reads the objects on disk.";
-    build_notice_->set_message(failed_build_message_ + failed_build_scores_);
+    qsizetype missing = 0;
+    if (current && !before_build_)
+        for (const auto& input : current->document["writing_inputs"].toArray())
+            missing += input.toObject()["missing"].toBool();
+    build_notice_->set_message(failed_build_message_ + failed_build_scores_ +
+        (missing == 0 ? QString{} : missing == 1 ? QString(" 1 object is missing, so its last scores are shown.")
+                                                 : QString(" %1 objects are missing, so their last scores are shown.").arg(missing)));
 }
 struct DiffWorkspace::ObjectNamesReview {
     std::uint64_t request;
@@ -2742,8 +2782,10 @@ void DiffWorkspace::row_presented(QJsonObject facts, QString problem)
         auto member = facts["member_identity"].toString();
         if (const auto scoped = display_frame(path, member); scoped && scoped->options.focus_object)
             member = text(scoped->options.focus_object->second);
-        if (object_path_ != path || object_member_ != member)
+        if (object_path_ != path || object_member_ != member) {
             object_frame_.reset();
+            object_member_name_ = facts["member_name"].toString();
+        }
         object_path_ = path;
         object_member_ = std::move(member);
         project_->set_focused_object(object_path_, object_member_);
@@ -2825,6 +2867,7 @@ void DiffWorkspace::reset_pages()
     ImageReviewBridge bridge = *review_bridge_;
     bridge.open_row = [this](auto row) { open_row(std::move(row)); };
     project_ = new ProjectPage(context_, navigate_, *this, bridge, 512ull * 1024 * 1024);
+    project_->set_open_object([this] { return object_path_; });
     project_->setProperty("workspacePage", true);
     project_tables_->addWidget(project_);
     project_->findChild<QTabWidget *>("imageDiffTabs")->tabBar()->hide();
@@ -2978,6 +3021,7 @@ void DiffWorkspace::configure_actions()
                 [this, panel](bool success)
                 {
                     failed_build_message_ = success ? QString{} : panel->status_text();
+                    project_->set_build_failed(!success);
                     if (success)
                         before_build_.reset();
                     update_build_notice();
@@ -3318,7 +3362,8 @@ void DiffWorkspace::update_selection()
     const auto scope = current_frame->document["comparison_scope"].toObject();
     const auto path = selected_["input"].toString();
     const auto previous_member = selected_["member_identity"].toString();
-    const auto member = scope.isEmpty() ? previous_member : scope["member_identity"].toString();
+    const auto member = scope.isEmpty() ? current_member(*current_frame, path, previous_member, selected_["member_name"].toString())
+                                        : scope["member_identity"].toString();
     QJsonObject current;
     if (const auto index = same_symbol_row(*current_frame, selected_, path, member); index >= 0)
         current = current_frame->symbols[index].toObject();
@@ -3333,16 +3378,21 @@ void DiffWorkspace::update_selection()
     if (!current.isEmpty())
         selected_ = current;
     symbol_gone_ = current.isEmpty();
-    // An object that is still being written has no rows yet. Its symbols are not gone.
-    const auto writing = symbol_gone_ ? input_writing_problem(*current_frame, path, member) : QString{};
-    gone_->setProperty("waitingForBuild", !writing.isEmpty());
-    if (!writing.isEmpty())
+    // Only an object that was read whole can say that a symbol is gone. While it is missing, unreadable or still
+    // being written, the Symbol page goes on showing the last diff and says so.
+    const auto unread = symbol_gone_ ? input_read_problem(*current_frame, path, member) : InputReadProblem{};
+    if (unread && symbol_->has_comparison() && pairing_ != Pairing::Chosen)
+        symbol_gone_ = false;
+    gone_->setProperty("waitingForBuild", unread.kind == InputReadProblem::Kind::Writing);
+    if (unread && unread.kind != InputReadProblem::Kind::Writing)
+        gone_->setText(unread.text);
+    else if (unread)
         gone_->setText(QString("Waiting for the build to finish writing %1. %2 is compared again when it is done.")
                            .arg(selected_["input_display"].toString(object_path_), name));
     else if (symbol_gone_)
         gone_->setText(name + " is gone from " + selected_["input_display"].toString(object_path_) +
                        ". Return to Object.");
-    if (pairing_ == Pairing::Gone && !symbol_gone_ && writing.isEmpty() && !symbol_->has_comparison())
+    if (pairing_ == Pairing::Gone && !symbol_gone_ && !unread && !symbol_->has_comparison())
     {
         // The mapping pairs the symbol again, as after an undo of the rename that broke the pair. The list stays,
         // turned off, until the diff is ready, so the page is never empty.
@@ -3357,10 +3407,10 @@ void DiffWorkspace::update_selection()
         });
         symbol_->refresh_open_row();
     }
-    else if (pairing_ == Pairing::Gone && (!symbol_gone_ || !writing.isEmpty()))
+    else if (pairing_ == Pairing::Gone && (!symbol_gone_ || unread))
         stop_pairing();
     // A symbol that lost its pair, such as a function renamed in your source, lists what it can pair with now.
-    if (symbol_gone_ && writing.isEmpty() && pairing_ != Pairing::Chosen && !selected_["symbol_id"].toString().isEmpty())
+    if (symbol_gone_ && !unread && pairing_ != Pairing::Chosen && !selected_["symbol_id"].toString().isEmpty())
     {
         auto original = selected_;
         if (const auto indices = current_frame->object_rows.constFind({path, member}); indices != current_frame->object_rows.cend())

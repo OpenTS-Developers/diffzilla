@@ -467,7 +467,7 @@ class ImageReportModel final : public QAbstractTableModel
         const auto& columns = columns_of(index.row());
         if (stale && (index.column() == 1 || index.column() == 8)) {
             if (role == Qt::DisplayRole)
-                return writing ? QString("being written") : QString("out of date");
+                return writing ? input_problem_label(row) : QString("out of date");
             if (role == Qt::ToolTipRole)
                 return writing ? row["writing_problem"].toString().toHtmlEscaped()
                                : !score_problem_.isEmpty() ? score_problem_
@@ -1908,6 +1908,19 @@ void ProjectPage::refresh_everything()
     if (!output_reads().read_despite_outside_compile())
         refresh(false, true, true);
 }
+std::set<std::string, std::less<>> ProjectPage::expected_objects(const QString& scope, bool by_hand) const
+{
+    std::set<std::string, std::less<>> paths;
+    const auto open = open_object_ ? open_object_() : focused_path_;
+    if (frame_ && frame_->selection_scope == scope && frame_->capture.epoch == session_.revision_epoch())
+        for (const auto& value : frame_->document["inputs"].toArray())
+            // A refresh by hand accepts the folder as it is now, except for the open object.
+            if (const auto path = value.toObject()["path"].toString(); !by_hand || build_failed_ || path == open)
+                paths.insert(utf8(path));
+    if (!focused_path_.isEmpty() && scores_->retained_focused_frame(focused_path_, focused_member_))
+        paths.insert(utf8(focused_path_));
+    return paths;
+}
 void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand)
 {
     const bool restricted = affected_only_ && input_mode_->currentIndex() == 0 && !full_refresh_pending_;
@@ -2067,6 +2080,9 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
                 }
                 frame->selection_scope = QString::fromStdU16String(path.u16string()) + "|" + text(unit) + "|" +
                                          text(member) + (single ? "|single" : "|tree");
+                if (!single)
+                    options.expected_objects = focus ? std::set<std::string, std::less<>>{focus->first}
+                                                     : self->expected_objects(frame->selection_scope, by_hand);
                 if (!self->showing_retained_coverage())
                     self->status_->setText("Reading and comparing your objects…");
                 self->enqueue_run(std::move(frame), std::move(options), request);
@@ -2215,10 +2231,19 @@ void ProjectPage::adopt_frame(std::shared_ptr<const ImageDiffFrame> frame, std::
                          " · comparison may take longer. " + text(frame->source_retention_problem));
     const auto writing = frame->document["writing_inputs"].toArray();
     if (!writing.isEmpty()) {
-        QStringList pending;
-        for (const auto& input : writing)
-            pending << input.toObject()["writing_problem"].toString();
-        status_->setText(pending.join('\n') + '\n' + status_->text());
+        QStringList pending, missing;
+        for (const auto& value : writing) {
+            const auto input = value.toObject();
+            // An unreadable object has its own chip and row.
+            if (!input["unreadable"].toBool())
+                (input["missing"].toBool() ? missing : pending) << input["writing_problem"].toString();
+        }
+        // A build that starts with a clean step can delete every object.
+        if (missing.size() > 1)
+            missing = {QString("%1 objects are missing from your objects folder. Their last scores are shown.").arg(missing.size())};
+        pending << missing;
+        if (!pending.isEmpty())
+            status_->setText(pending.join('\n') + '\n' + status_->text());
     }
     if (in_front_) {
         ProjectRunTimer part(scores_->run_times_, "show project tables");

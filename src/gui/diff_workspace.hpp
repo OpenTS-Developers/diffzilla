@@ -109,6 +109,8 @@ class DiffWorkspace final : public QMainWindow
     void refresh_tabs();
     void reset_pages();
     void update_object_frame();
+    void follow_library_member(const ImageDiffFrame& frame);
+    bool show_open_diff(const QJsonObject& facts);
     void update_selection();
     std::shared_ptr<const ImageDiffFrame> display_frame(const QString&, const QString&) const;
     std::shared_ptr<const ImageDiffFrame> current_object_frame() const;
@@ -246,7 +248,7 @@ class DiffWorkspace final : public QMainWindow
     void show_mapper();
     QPointer<QWidget> mapper_target_;
     QHash<QString, QAction *> shared_actions_;
-    QString object_path_, object_member_, symbol_context_;
+    QString object_path_, object_member_, object_member_name_, symbol_context_;
     void open_object(QString, QString = {});
     QJsonObject selected_;
     QAction *tree_action_, *find_action_;

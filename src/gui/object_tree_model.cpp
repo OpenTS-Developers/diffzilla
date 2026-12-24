@@ -482,7 +482,7 @@ QVariant ObjectTreeModel::data(const QModelIndex &index, int role) const
         if (n.kind == 5 || ((n.kind == 3 || n.kind == 4) && n.state == "not-built"))
             return n.state == "not-built" ? QString("not built") : QString("no object");
         if (n.input.contains("writing_problem") && !n.score)
-            return QString("being written");
+            return input_problem_label(n.input);
         if (n.state == "no-code") {
             const auto score = n.input["data"];
             return score.isDouble() ? QString("No code · Data %1").arg(tree_percent(score.toDouble()))

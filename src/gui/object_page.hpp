@@ -13,6 +13,8 @@ class ObjectPage final : public QWidget
     ObjectPage(QMainWindow &);
     ~ObjectPage() override;
     void show_object(std::shared_ptr<const ImageDiffFrame>, QString path, QString member = {});
+    // The library was rebuilt, and the member on the page has this identity now.
+    void follow_member(QString member) { shown_member_ = std::move(member); }
     void clear();
     QJsonObject selected_facts() const;
     void update_actions()

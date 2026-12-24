@@ -30,6 +30,8 @@ public:
     ProjectSymbolRows(const QJsonObject&, const NativeTaskControl&);
     void rebind_native(QJsonArray rows) { native_ = std::move(rows); }
     void append(QJsonObject);
+    // Replaces a row that is not one of the report's own symbol rows.
+    void replace_extra(qsizetype, QJsonObject);
     qsizetype size() const { return native_.size() + extra_.size(); }
     qsizetype native_count() const { return native_.size(); }
     qsizetype extra_count() const { return extra_.size(); }
@@ -115,6 +117,8 @@ struct ImageDiffFrame {
     std::size_t objects_reused = 0, objects_computed = 0, retained_object_result_bytes = 0, objects_loaded = 0;
     QString selection_scope;
     std::string source_retention_problem;
+    // The report of the last comparison with every object, while this one shows earlier results for some.
+    std::optional<QJsonObject> complete_document;
 };
 // The row of this frame that shows the same symbol of the object at path and member as `old`, or -1. A rebuild
 // that adds or removes an earlier symbol moves the symbol's index in the COFF symbol table, and with it the row
@@ -127,8 +131,22 @@ bool lost_pair(const QJsonObject& old, const QJsonObject& now);
 // The linkage name of a row of your object, when the mapping can record it: not empty, at most 4096 bytes, no control
 // characters, and the same as the hash the comparison wrote for it.
 std::optional<std::string> editable_name(const QJsonObject& row);
-// The reason the object at path and member is not compared in this frame because it is still being written, or empty.
-QString input_writing_problem(const ImageDiffFrame& frame, const QString& path, const QString& member);
+// Why this frame has no comparison of the object at path and member as it is on disk now: it is still being
+// written, it is missing, or it could not be read. Without a problem, a symbol with no row is not in the object.
+struct InputReadProblem {
+    enum class Kind { None, Writing, Missing, Unreadable };
+    Kind kind = Kind::None;
+    QString text;
+    explicit operator bool() const { return kind != Kind::None; }
+};
+InputReadProblem input_read_problem(const ImageDiffFrame& frame, const QString& path, const QString& member);
+// True for an entry of "writing_inputs" that is still being written, not missing or unreadable.
+bool input_being_written(const QJsonObject& pending);
+// The label of a row or an object with a "writing_problem", for a state column.
+QString input_problem_label(const QJsonObject& facts);
+// A rebuilt library gives a changed member a new identity. This is the identity of the member of the same name in
+// this frame, or `member` when it is still there or no single member has the name.
+QString current_member(const ImageDiffFrame& frame, const QString& path, const QString& member, const QString& name);
 
 // Time spent in each part of a Project comparison. Tests and the timing tool turn it on; it is off otherwise.
 struct ProjectRunTimes {

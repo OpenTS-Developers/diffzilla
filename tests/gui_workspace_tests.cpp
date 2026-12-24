@@ -4674,9 +4674,11 @@ class GuiWorkspaceTests final : public QObject
         QCOMPARE(same_symbol_row(frame, row("Removed", 5, false), "a.obj", {}), qsizetype{-1});
         QCOMPARE(same_symbol_row(frame, row("Moved", 30, true), "b.obj", {}), qsizetype{-1});
         frame.document = QJsonObject{{"writing_inputs", QJsonArray{QJsonObject{
-            {"path", "b.obj"}, {"writing_problem", "b.obj is still being written."}}}}};
-        QCOMPARE(input_writing_problem(frame, "b.obj", {}), QString("b.obj is still being written."));
-        QVERIFY(input_writing_problem(frame, "a.obj", {}).isEmpty());
+            {"path", "b.obj"}, {"writing_problem", "b.obj is still being written."}}}},
+            {"inputs", QJsonArray{QJsonObject{{"path", "a.obj"}}}}};
+        QCOMPARE(input_read_problem(frame, "b.obj", {}).text, QString("b.obj is still being written."));
+        QVERIFY(!input_read_problem(frame, "a.obj", {}));
+        QVERIFY(input_read_problem(frame, "c.obj", {}).kind == InputReadProblem::Kind::Missing);
     }
     void a_rebuild_that_moves_the_open_symbol_keeps_it_open()
     {

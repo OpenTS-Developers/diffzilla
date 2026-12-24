@@ -467,12 +467,17 @@ private slots:
             symbol.findChild<QAction*>("diffApplyNames")->trigger();
             QVERIFY(applied);
         }
-        QTRY_VERIFY_WITH_TIMEOUT(ready() && symbol.background_idle(), 15000);
+        // The open object is missing under its old name, so the Symbol page still shows its last diff.
+        if (change == "object-file")
+            QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && project.background_idle() &&
+                                         project.status()->text().contains("is missing from your objects folder"), 15000);
+        else
+            QTRY_VERIFY_WITH_TIMEOUT(ready() && symbol.background_idle(), 15000);
         auto* rows = project.rows();
         for (int n = 0; n < rows->model()->rowCount(); ++n) {
             const auto index = rows->model()->index(n, 0);
             const auto facts = index.data(Qt::UserRole).toJsonObject();
-            if (!facts["base_symbol_index"].isDouble()) continue;
+            if (!facts["base_symbol_index"].isDouble() || facts["missing"].toBool()) continue;
             rows->setCurrentIndex(index);
             project.findChild<QAction*>("imageDiffOpenInDiff")->trigger();
             QTRY_VERIFY2_WITH_TIMEOUT(symbol.background_idle(), qPrintable(testing::compare::WorkerProbe::state(*mapper.comparison_workspace()->symbol_page()) + symbol.status()->text()), 15000);

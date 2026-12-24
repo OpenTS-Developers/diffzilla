@@ -3803,15 +3803,21 @@ class GuiWorkspaceRevisionTests final : public QObject
         ws::Fixture f;
         f.open();
         f.window->set_size(DiffWorkspace::Object);
+        auto *rows = f.window->findChild<QTreeView *>("workspaceObjectRows");
+        const auto listed = rows->model()->rowCount();
+        QVERIFY(listed > 0);
+        const auto score = f.window->findChild<QLabel *>("workspaceObjectScore")->text();
         std::filesystem::rename(f.data.object_path, f.objects / "renamed.obj");
         f.refresh();
-        QCOMPARE(f.tree().find("one/item.obj").isValid(), false);
-        QCOMPARE(f.window->findChild<QToolButton *>("workspaceSize1")->isEnabled(), false);
-        QCOMPARE(f.window->size(), DiffWorkspace::Project);
-        auto *notice = f.window->findChild<QLabel *>("workspaceObjectGone");
-        QVERIFY(notice);
-        QCOMPARE(notice->text(), QString("one/item.obj is gone. Choose another object."));
-        QCOMPARE(f.window->findChild<QTreeView *>("workspaceObjectRows")->model()->rowCount(), 0);
+        // The open object's last scores are still listed, and the tree says that the object is missing.
+        QVERIFY(f.tree().find("one/item.obj").isValid());
+        QVERIFY(f.tree().find("one/item.obj").data(ObjectTreeModel::FactsRole).toJsonObject()["missing"].toBool());
+        QCOMPARE(f.window->findChild<QToolButton *>("workspaceSize1")->isEnabled(), true);
+        QCOMPARE(f.window->size(), DiffWorkspace::Object);
+        QCOMPARE(rows->model()->rowCount(), listed);
+        QCOMPARE(f.window->findChild<QLabel *>("workspaceObjectScore")->text(),
+                 score + QString(" \u00B7 out of date"));
+        QVERIFY(f.window->findChild<QLabel *>("workspaceObjectGone")->isHidden());
     }
     void selected_input_missing_is_not_counted()
     {

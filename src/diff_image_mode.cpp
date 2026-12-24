@@ -1249,6 +1249,20 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
     auto listed=configured_library_files(model,library_root,options,control, !options.rebind_retained && options.retry_writing.empty());
     if(path_problems)*path_problems=listed.problems;
     append_library_files(files, listed, options);
+    if (options.rebuilt_root && !options.rebind_retained && options.retry_writing.empty() && !options.expected_objects.empty()) {
+        std::set<std::string, detail::PortablePathLess> present;
+        for (const auto& [file, relative] : files) { (void)file; present.insert(relative); }
+        for (const auto& path : options.expected_objects) {
+            detail::task_checkpoint(control);
+            std::error_code error;
+            // A file that exists but is not listed was taken out of the comparison by a setting.
+            if (present.contains(path) || std::filesystem::exists(resolve_settings_path(*options.rebuilt_root, path), error)) continue;
+            if (const auto owner = owners.find(path); owner != owners.end())
+                for (const auto* unit : owner->second.units) writing_units[path].push_back(unit->id);
+            writing.push_back({{"path", path}, {"writing_problem", path + " is missing from your objects folder. Build it to compare it again."},
+                               {"locked", false}, {"missing", true}});
+        }
+    }
     std::set<std::string> mapped_archives;for(const auto& [id,library]:libraries.modules){(void)id;mapped_archives.insert(lower_ascii(library.archive));}
     std::optional<ArchiveUnitIndex> binding_index;
     const auto unit_index=[&]() -> const ArchiveUnitIndex& {if(!binding_index)binding_index=archive_unit_index(units,libraries);return *binding_index;};

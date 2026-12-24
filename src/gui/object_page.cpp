@@ -526,6 +526,7 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
     score_percent_ = percent.isDouble() ? std::optional(percent.toDouble()) : std::nullopt;
     score_text_ = code.isDouble() ? QString("Code fuzzy %1").arg(QString::fromStdString(diff::format_percent(std::clamp(code.toDouble(), 0.0, 100.0))) + '%')
                       : data.isDouble() ? QString("No code · Data %1").arg(QString::fromStdString(diff::format_percent(std::clamp(data.toDouble(), 0.0, 100.0))) + '%')
+                      : input["missing"].toBool() ? QString("Missing") : input["unreadable"].toBool() ? QString("Unreadable")
                       : writing ? QString("Being written") : QString("Defined, no score");
     update_score();
     const auto paired = figures["counts"].toObject()["paired"].toInteger();
