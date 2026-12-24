@@ -290,6 +290,7 @@ struct Place {
     std::uint32_t start = 0, entry = 0;
     std::string start_shown;
     std::vector<Followed> leads_to;
+    std::string elsewhere; // What the mapping has at another address than the code here says.
     const Followed* against() const
     {
         const auto found = std::ranges::find(leads_to, Finding::State::Against, [](const Followed& f) { return f.finding.state; });
@@ -305,6 +306,7 @@ struct Function {
     std::vector<Place> places;
     std::string problem;
     std::string confirmed; // What shows that it is this function, if it is known.
+    std::optional<std::pair<std::uint32_t, std::string>> elsewhere; // A place with its code that the mapping rules out, and why.
 };
 
 // Follows the fields of your code and data to what the original has there.
@@ -435,8 +437,11 @@ public:
             // A constant of Watcom has no symbol of its own, so the offset is part of what it is.
             const auto address = target.section_symbol ? destination : destination - field.addend;
             if (external)
-                if (const auto known = mapped_.externals.find(target.name); known != mapped_.externals.end() && known->second && address != base + *known->second)
+                if (const auto known = mapped_.externals.find(target.name); known != mapped_.externals.end() && known->second && address != base + *known->second) {
+                    place.elsewhere = "it refers to " + target.name + " at " + hex(static_cast<std::uint64_t>(address)) + ", and the mapping has that at "
+                        + hex(static_cast<std::uint64_t>(base + *known->second));
                     return false;
+                }
             Followed followed;
             followed.target = external ? Destination{0, 0, 0, target.name}
                 : Destination{function.object + 1, *target.section,
@@ -772,6 +777,31 @@ public:
         if (!out.before || !out.after) return {};
         return out;
     }
+    // The nearest functions of the same object before and after an address in the original, for a person to judge the place.
+    // `found` are the ones that this comparison places. The number is higher if they say more.
+    std::pair<std::string, unsigned> around(const Function& f, std::uint32_t rva, const std::map<std::uint32_t, Spot>& found, std::uint32_t base)
+    {
+        const auto [known, added] = known_.try_emplace(f.object);
+        if (added)
+            for (const auto& [where, indices] : order(f.object))
+                for (const auto i : indices) if (const auto* s = mapped_here(f.object, i)) known->second.emplace(s->rva->value, where);
+        std::optional<std::pair<std::uint32_t, Spot>> before, after;
+        for (const std::map<std::uint32_t, Spot>* at : {&std::as_const(known->second), &found}) {
+            auto next = at->lower_bound(rva);
+            if (next != at->begin()) if (const auto& p = *std::prev(next); !before || p.first > before->first) before = p;
+            if (next != at->end() && next->first == rva) ++next;
+            if (next != at->end() && (!after || next->first < after->first)) after = *next;
+        }
+        const auto symbols = input_[f.object].object->symbols();
+        const auto name = [&](const std::pair<std::uint32_t, Spot>& p) { return symbols[order(f.object).at(p.second).front()].name + " at " + hex(base + std::uint64_t(p.first)); };
+        if (!before && !after) return {};
+        if (!before || !after) return {" The nearest function of its object is " + name(before ? *before : *after) + (before ? ", before it." : ", after it."), 1};
+        const auto own = spot(f.object, f.symbol);
+        const bool same_order = before->second < own && own < after->second;
+        return {" The nearest functions of its object are " + name(*before) + ", before it, and " + name(*after) + ", after it."
+                    + (same_order ? " The object has it between them too." : ""), same_order ? 3 : 2};
+    }
+
 private:
     struct Item {
         const Function* function = nullptr;
@@ -795,6 +825,7 @@ private:
         return nullptr;
     }
     std::map<std::size_t, Order> orders_;
+    std::map<std::size_t, std::map<std::uint32_t, Spot>> known_; // The functions of an object that the mapping has.
     std::unordered_map<const Function*, Around> around_;
 };
 } // namespace
@@ -828,7 +859,10 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
                 Place place;
                 place.start = start;
                 place.entry = start + yours.lead;
-                if (!follower.follow(place, function, yours)) continue;
+                if (!follower.follow(place, function, yours)) {
+                    if (!place.elsewhere.empty() && !function.elsewhere) function.elsewhere = {place.entry, std::move(place.elsewhere)};
+                    continue;
+                }
                 place.start_shown = code.used(place.entry) ? "called or stored in the original"
                     : code.after_end(place.start, profile) && !code.jumped_to(place.entry) ? "after the end of another function, and nothing jumps to it"
                     : mapped.ends_at(place.start) ? "directly after another symbol" : "";
@@ -977,6 +1011,21 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
             else function.problem += "only " + std::to_string(around.compared) + " bytes are the same, and another function can have them too.";
         }
     }
+    std::map<std::size_t, std::map<std::uint32_t, Neighbours::Spot>> found_in; // Of an object, with their addresses.
+    for (const auto* function : confirmed) found_in[function->object].emplace(function->places.front().entry, neighbours.spot(function->object, function->symbol));
+    // One row for a name at one address, with every object that has it there.
+    std::map<std::tuple<std::uint32_t, std::string_view, bool>, std::pair<std::size_t, unsigned>> listed_at;
+    const auto unproven = [&](const Function& function, NameProposal row, std::uint32_t rva, std::string reason) {
+        const auto [near, order] = neighbours.around(function, rva, found_in[function.object], image.image_base());
+        row.rva = rva;
+        row.conflict = std::move(reason) + near;
+        out.keys.emplace_back(static_cast<std::size_t>(function.source - unpaired.data()), std::to_string(rva) + ":" + row.proposed);
+        const auto [at, added] = listed_at.try_emplace({rva, function.name, function.is_static}, out.unproven.size(), order);
+        if (added) { out.unproven.push_back(std::move(row)); return; }
+        auto& first = out.unproven[at->second.first];
+        first.objects.push_back(std::move(row.objects.front()));
+        if (order > at->second.second) { first.conflict = std::move(row.conflict); at->second.second = order; }
+    };
     for (const auto& function : functions) {
         detail::task_checkpoint(control);
         NameProposal row;
@@ -985,32 +1034,26 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
         row.kind = SymbolKind::Function;
         row.binding = function.is_static ? SymbolBinding::Local : SymbolBinding::External;
         row.objects.push_back(objects[function.object].stamp);
-        const auto listed = [&] { out.keys.emplace_back(static_cast<std::size_t>(function.source - unpaired.data()), std::to_string(row.rva) + ":" + row.proposed); };
         if (valid(function)) {
             row.rva = function.places.front().entry;
             row.evidence.push_back({function.name, std::to_string(function.compared) + " bytes are the same without the relocations; " + function.places.front().start_shown + "; " + function.confirmed,
                                     image.image_base() + std::uint64_t(row.rva), 0});
-            listed();
+            out.keys.emplace_back(static_cast<std::size_t>(function.source - unpaired.data()), std::to_string(row.rva) + ":" + row.proposed);
             out.proven.push_back({std::move(row)});
             continue;
         }
         row.ticked = false;
         row.action = NameProposal::Action::Conflict;
         if (!function.places.empty()) {
-            row.conflict = function.problem;
-            for (std::size_t n = 0; n < std::min<std::size_t>(function.places.size(), 3); ++n) {
-                row.rva = function.places[n].entry;
-                listed();
-                out.unproven.push_back(row);
-            }
+            for (std::size_t n = 0; n < std::min<std::size_t>(function.places.size(), 3); ++n)
+                unproven(function, row, function.places[n].entry, function.problem);
+        } else if (function.elsewhere) {
+            unproven(function, row, function.elsewhere->first, "The code of " + function.name + " is the same, but " + function.elsewhere->second + ".");
         } else if (!function.source->similar.empty()) {
             const auto& best = function.source->similar.front();
-            row.rva = best.rva;
-            listed();
             auto similarity = std::to_string(static_cast<int>(best.similarity));
-            row.conflict = "Nothing in the original has the same code as " + function.name + ". The code here is the most similar (" + similarity + "%)"
-                + (best.tied ? ", and other places are as similar." : ".");
-            out.unproven.push_back(row);
+            unproven(function, row, best.rva, "Nothing in the original has the same code as " + function.name + ". The code here is the most similar (" + similarity + "%)"
+                + (best.tied ? ", and other places are as similar." : "."));
         }
     }
     return out;

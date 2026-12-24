@@ -315,6 +315,7 @@ TEST_CASE(functions_of_the_object_on_both_sides_confirm_the_place) {
         const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
         need(row.ticked == in_order, "The order in the object did not decide: " + row.conflict);
         if (in_order) need(row.evidence.front().instruction.find("the mapping has _before before it and _after after it") != std::string::npos, "The evidence is wrong: " + row.evidence.front().instruction);
+        else need(row.conflict.find("The nearest function of its object is _before at 0x401080, before it.") != std::string::npos, "The functions around the place are missing: " + row.conflict);
     }
 }
 TEST_CASE(a_variable_needs_a_relocation_to_its_start_or_its_contents) {
@@ -336,6 +337,28 @@ TEST_CASE(a_variable_needs_a_relocation_to_its_start_or_its_contents) {
         need(row.rva == 0x3180 && row.ticked == (kind != Case::Part) && row.selectable, "The start of a variable was judged wrongly: " + row.conflict);
         if (kind == Case::Part) need(row.conflict.find("only parts of _options") != std::string::npos, "The reason is wrong: " + row.conflict);
     }
+}
+TEST_CASE(a_function_that_the_mapping_has_elsewhere_is_the_reason) {
+    LocateFixture f; f.prepare(); f.original.data("count", "_count", 0x31a0, 4); f.write_object(); f.open();
+    const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+    need(row.rva == 0x1100 && !row.ticked && row.selectable
+        && row.conflict.starts_with("The code of _big is the same, but it refers to _count at 0x403180, and the mapping has that at 0x4031a0."), "The reason is wrong: " + row.conflict);
+}
+TEST_CASE(one_name_at_one_address_is_one_row) {
+    LocateFixture f; f.prepare(); f.write_object(); f.write_object("other.obj"); f.open();
+    const auto plan = f.compare().name_proposals;
+    std::set<std::pair<std::string, std::uint32_t>> places;
+    for (const auto& row : plan.rows) need(places.emplace(row.proposed, row.rva).second, row.proposed + " has two rows for one address");
+    need(f.row(plan, "_short").objects.size() == 2, "The row does not list both objects");
+}
+TEST_CASE(the_file_says_what_confirmed_a_ticked_name) {
+    LocateFixture f; f.prepare(); f.write_object(); f.open();
+    const auto first = f.compare().name_proposals;
+    need(d::name_proposals_csv(first, f.image).find("bytes are the same without the relocations") != std::string::npos, "A name found by code has no reason");
+    LocateFixture g; g.prepare(); g.original.function("big", "_big", 0x1100); g.write_object(); g.open();
+    const auto second = g.compare().name_proposals;
+    need(g.row(second, "_count").ticked && d::name_proposals_csv(second, g.image).find("A relocation of _big, which matches, leads here") != std::string::npos,
+         "A name found by a relocation has no reason: " + d::name_proposals_csv(second, g.image));
 }
 TEST_CASE(a_disagreement_about_one_address_unticks_every_side) {
     // Two of three functions that are alike put _shared at one address, and the third puts it at another.

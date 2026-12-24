@@ -5472,6 +5472,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             std::unordered_set<std::string_view> ticked;
             for(const auto& proposal:proposals)if(proposal.ticked)ticked.insert(proposal.proposed);
             std::erase_if(located_names.unproven,[&](const auto& row){return ticked.contains(row.proposed);});
+            // A relocation can lead to the same name at the same address, and then one row is enough.
+            std::map<std::pair<std::uint32_t,std::string_view>,NameProposal*> listed;
+            for(auto& proposal:proposals)if(proposal.source!=NameProposal::Source::Definition)listed.emplace(std::pair{proposal.rva,std::string_view(proposal.proposed)},&proposal);
+            std::erase_if(located_names.unproven,[&](const auto& row){
+                const auto found=listed.find({row.rva,row.proposed});if(found==listed.end())return false;
+                for(const auto& object:row.objects)if(std::ranges::find(found->second->objects,object)==found->second->objects.end())found->second->objects.push_back(object);
+                return true;
+            });
         }
         for(auto& row:located_names.unproven)proposals.push_back(std::move(row));
         withhold_names_that_are_no_text(proposals,all_names.withheld);

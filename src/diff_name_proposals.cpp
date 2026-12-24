@@ -51,6 +51,16 @@ std::string quote(std::string_view value) {
     for (const auto c : value) { if (c == '"') out += '"'; out += c; }
     return out + '"';
 }
+// What a ticked row says for itself.
+std::string shown_by(const NameProposal& row) {
+    if (row.action == NameProposal::Action::Size) return "Your object states this size, and the contents are the same";
+    if (!row.second_name_of.empty()) return "Your object has it at the same place as " + row.second_name_of;
+    if (row.source == NameProposal::Source::Code) return row.evidence.empty() ? "Found by its code" : row.evidence.front().instruction;
+    if (row.evidence.empty() || !row.occurrences) return {};
+    const auto& first = row.evidence.front().function;
+    return row.occurrences == 1 ? "A relocation of " + first + ", which matches, leads here"
+        : std::to_string(row.occurrences) + " relocations of matching functions lead here, one of them in " + first;
+}
 std::string context(const NameProposal& row) {
     return row.proposed+(row.objects.empty()?std::string{}:" in "+row.objects.front().path);
 }
@@ -426,7 +436,7 @@ std::string name_proposals_csv(const NameProposalPlan& plan, const PeImage& imag
         for (const auto& stamp : row.objects) objects.push_back({{"path",stamp.path},{"size",stamp.size},{"time",stamp.time}});
         out += hex(image.image_base() + row.rva) + ',' + quote(row.proposed) + ','
             + (row.kind == SymbolKind::Function ? "function" : "data") + ',' + quote(row.current_name) + ','
-            + (row.ticked ? "1" : "0") + ',' + quote(object.path) + ',' + object.size + ',' + object.time + ',' + (row.selectable ? "1" : "0") + ',' + quote(row.conflict) + ',' + quote(objects.dump()) + ',' + std::string(newer ? name_record_with_binding : "name") + ',' + plan.mapping_guard
+            + (row.ticked ? "1" : "0") + ',' + quote(object.path) + ',' + object.size + ',' + object.time + ',' + (row.selectable ? "1" : "0") + ',' + quote(row.conflict.empty() && row.ticked ? shown_by(row) : row.conflict) + ',' + quote(objects.dump()) + ',' + std::string(newer ? name_record_with_binding : "name") + ',' + plan.mapping_guard
             + (row.binding == SymbolBinding::Local ? ",local," : ",external,") + (row.size ? std::to_string(*row.size) : "") + ',' + (row.second_name_of.empty() ? "" : quote(row.second_name_of)) + "\n";
     }
     for(const auto& object:plan.comparison_objects)
