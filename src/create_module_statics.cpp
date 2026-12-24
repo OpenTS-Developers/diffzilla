@@ -100,8 +100,8 @@ void capture_create_module_statics(CreateModuleCapture& capture, std::span<const
         for (std::size_t n = 0; n < updated.size(); ++n)
             if (updated[n]) capture.objects[n].captured_symbols = std::move(updated[n]);
     };
-    // An object that this run did not compare can use the static too.
-    if (entries.empty() || std::ranges::find(sources.objects, nullptr) != sources.objects.end()) return finish();
+    // An object that this run did not compare or could not read can use the static too.
+    if (entries.empty() || !capture.unreadable.empty() || std::ranges::find(sources.objects, nullptr) != sources.objects.end()) return finish();
 
     // Your functions and data that are identical, apart from statics whose place nothing shows yet.
     std::vector<std::unordered_set<std::size_t>> identical(capture.objects.size());

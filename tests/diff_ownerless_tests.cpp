@@ -3137,6 +3137,92 @@ TEST_CASE(create_module_leaves_a_shared_static_that_another_module_uses)
     linked.save("reference", {{"a.obj", TwoHelpers::object("_f", 7)}, {"b.obj", TwoHelpers::object("_g", 9)}});
     need(offered_statics(linked) == std::set<std::string>{"a.obj:_help", "a.obj:_tab"}, "A static that another module uses is offered", nullptr);
 }
+// The last bytes of an object are its string table, so this one can't be read.
+std::vector<std::byte> cut_off(std::vector<std::byte> object)
+{
+    object.resize(object.size() - 20);
+    return object;
+}
+TEST_CASE(create_module_leaves_what_an_unreadable_object_can_own_to_you)
+{
+    // _cnt is at the address that _g reads. _f reads another one.
+    const auto variable = [](const char* function, unsigned storage) {
+        return coff({{".text", body({0xa1, 0, 0, 0, 0, 0xc3}), text_flags, {{1, 1, dir32}}}, {".data", body({0, 0, 0, 0}), data_flags, {}}},
+                    {{function, 0, 1, external, function_type}, {"_cnt", 0, 2, static_cast<std::uint8_t>(storage)}});
+    };
+    for (const bool local : {true, false}) {
+        TwoHelpers world;
+        world.original.put(0x1000, {0xa1, 0, 0, 0, 0, 0xc3});
+        world.original.put(0x1010, {0xa1, 0, 0, 0, 0, 0xc3});
+        world.original.put_word(0x1001, world.original.base() + 0x3088);
+        world.original.put_word(0x1011, world.original.base() + 0x3084);
+        if (!local) world.original.symbol("cnt").binding = SymbolBinding::External;
+        world.original.project.image.sha256 = parse_pe(world.original.bytes).sha256();
+        const auto a = variable("_f", local ? static_symbol : external), b = variable("_g", local ? static_symbol : external);
+        world.save(local ? "static" : "external", {{"a.obj", a}, {"b.obj", cut_off(b)}});
+        const auto preview = world.preview();
+        const auto item = offered(preview, "a.obj", "_cnt");
+        need(item.at("selectable") == true && item.at("ticked") == false && item.at("code") == "owner-not-certain" && item.at("score_drops") == false
+                 && item.at("reason").get<std::string>().find("b.obj, which could not be read") != std::string::npos,
+             "The variable of an unreadable object is ticked for another", &item);
+        need(offered(preview, "a.obj", "_f").at("ticked") == false, "A function that differs is certain", nullptr);
+        need(world.create({"--apply"}).status == 0, "Apply without a certain row failed", nullptr);
+        const auto written = load_project(world.root / "project");
+        need(written.contributions.size() == world.original.project.contributions.size(), "Apply gave the variable a module", nullptr);
+        // You can still decide.
+        auto edited = world.preview();
+        for (auto& object : edited.at("objects"))
+            for (auto& entry : object.at("review_rows")) entry["ticked"] = entry.at("object_name") == "_cnt" && entry.at("selectable") == true;
+        std::ofstream(world.root / "ticked.json", std::ios::binary) << edited.dump();
+        const std::vector<std::string> apply{"--apply", "--include-ticked", (world.root / "ticked.json").string()};
+        // b.obj can be read now, or is gone.
+        const auto broken = world.objects / "b.obj", away = world.root / "away.obj";
+        fs::rename(broken, away);
+        for (const bool there : {false, true}) {
+            if (there) testing::PdbDiffFixture::write(broken, b);
+            for (const auto& arguments : {apply, std::vector<std::string>{"--apply"}}) {
+                const auto stale = world.create(arguments);
+                need(stale.status != 0 && stale.output.find("b.obj could not be read, and changed or moved after the comparison. Compare the objects and preview Create module again.") != std::string::npos,
+                     "Apply used a preview without the changed file: " + stale.output);
+            }
+        }
+        fs::remove(broken);
+        fs::rename(away, broken);
+        const auto chosen = world.create(apply);
+        need(chosen.status == 0, "A ticked row was refused: " + chosen.output);
+        need(load_project(world.root / "project").contributions.size() == written.contributions.size() + 1, "The ticked variable has no module", nullptr);
+    }
+}
+TEST_CASE(create_module_ticks_a_matching_function_beside_an_unreadable_object)
+{
+    // Two objects have _cnt, and the functions of a.obj and of the unreadable b.obj lead to it.
+    TwoHelpers world;
+    for (const auto at : {0x1000u, 0x1010u}) {
+        world.original.put(at, {0xa1, 0, 0, 0, 0, 0xc3});
+        world.original.put_word(at + 1, world.original.base() + 0x3084);
+    }
+    world.original.project.image.sha256 = parse_pe(world.original.bytes).sha256();
+    world.save("three", {{"a.obj", OwnStatics::reads("_f")}, {"b.obj", cut_off(OwnStatics::reads("_g"))}, {"c.obj", OwnStatics::reads("_h")}});
+    const auto preview = world.preview();
+    for (const auto* object : {"a.obj", "c.obj"})
+        need(offered(preview, object, "_cnt").at("selectable") == false, "A static of three objects is offered", &preview);
+    need(offered(preview, "a.obj", "_f").at("ticked") == true, "A function with the original's bytes isn't certain", &preview);
+    // A static function can be in any object.
+    TwoHelpers own;
+    own.save("own", {{"a.obj", TwoHelpers::object("_f", 7)}, {"b.obj", cut_off(TwoHelpers::object("_g", 9))}});
+    const auto statics = own.preview();
+    need(offered(statics, "a.obj", "_f").at("ticked") == true, "An external function isn't certain", &statics);
+    for (const auto* name : {"_help", "_cnt", "_tab"}) {
+        const auto item = offered(statics, "a.obj", name);
+        need(item.at("selectable") == true && item.at("ticked") == false && item.at("code") == "owner-not-certain", "A static is certain", &item);
+    }
+    const auto applied = own.create({"--apply"});
+    need(applied.status == 0, applied.output.c_str());
+    const auto checked = diffzilla::spec::run_cli(own.fixture.scratch, {"check", (own.root / "project").string(), "--image", (own.root / "original.exe").string()});
+    need(checked.status == 0, checked.output.c_str());
+    for (const auto& symbol : load_project(own.root / "project").symbols)
+        need(symbol.contribution_id.empty() == (symbol.name != "_f"), "Apply gave a module to " + symbol.name);
+}
 TEST_CASE(a_function_without_a_module_does_not_use_the_static_of_another_object)
 {
     for (const bool local : {false, true}) {

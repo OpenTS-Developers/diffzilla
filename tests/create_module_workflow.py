@@ -275,9 +275,11 @@ def unreadable_input_left_out(cli):
         image.write_bytes(image_bytes())
         objects = root / 'objects'
         objects.mkdir()
-        good = object_bytes('_value0', image.read_bytes()[0xc00:0xc04])
+        payload = image.read_bytes()[0xc00:0xc04]
+        good = object_bytes('_value0', payload)
         (objects / 'good.obj').write_bytes(good)
-        (objects / 'bad.obj').write_bytes(good[:-20])
+        bad = objects / 'bad.obj'
+        bad.write_bytes(good[:-20])
         project = root / 'project'
 
         def run(*arguments):
@@ -293,6 +295,17 @@ def unreadable_input_left_out(cli):
         for step in ('--preview', '--apply'):
             said = run(*command, step).stderr
             assert said.count('bad.obj could not be read and is left out: ') == 1 and 'good.obj' not in said, (step, said)
+        # bad.obj can define _value0 too, so nothing is written until you decide.
+        assert not list(project.glob('contribs/*.csv')), 'A variable that an unreadable object can own got a module'
+        review = root / 'review.json'
+        run(*command, '--preview', '--preview-file', review)
+        document = json.loads(review.read_text(encoding='utf-8'))
+        row, = (row for entry in document['objects'] for row in entry['review_rows'])
+        assert row['selectable'] and not row['ticked'] and row['code'] == 'owner-not-certain', row
+        assert 'bad.obj, which could not be read' in row['reason'], row
+        row['ticked'] = True
+        review.write_text(json.dumps(document), encoding='utf-8')
+        run(*command, '--apply', '--include-ticked', review)
         modules = [p.read_text(encoding='utf-8') for p in project.glob('modules/*.toml')]
         assert len(modules) == 1 and 'good.obj' in modules[0], modules
         run('check', project, '--image', image)

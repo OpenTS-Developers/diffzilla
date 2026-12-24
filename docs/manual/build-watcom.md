@@ -76,7 +76,7 @@ The original also has functions from Watcom's libraries. To compare them, put th
 3. Put the files into a folder of their own below the objects folder, such as `clib3r\cstrtwnt.obj`. That path becomes the path of the module when you create it.
 
 - **Only modules that were linked.** Take an object that the original doesn't have out of the folder. Its names compete with those of the other objects, and the report then has rows that say that several objects define a symbol.
-- **Objects that can't be read.** **Create module** leaves them out and says which. This includes 16-bit modules and objects in the Easy OMF format, such as those of `emu387.lib`. Take them out of the folder to get rid of the message.
+- **Objects that can't be read.** **Create module** leaves them out and says which. This includes 16-bit modules and objects in the Easy OMF format, such as those of `emu387.lib`. Take them out of the folder. While they are there, variables, statics and constants start unticked, because an object that can't be read can have them too.
 
 ## Make a function match
 

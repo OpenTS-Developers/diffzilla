@@ -160,7 +160,7 @@ If few of the list's function addresses are called, stored or exported in the or
    diffzilla create-module "PROJECT" --image "ORIGINAL_EXE" --rebuilt-root "OBJECTS_FOLDER" --object "OBJECT_PATH" --apply
    ```
 
-`--apply` uses the objects as the last preview compared them. If the mapping, the settings, the project path, `--rebuilt-root`, `--object` or `--all` differ from that preview, it writes nothing, and you preview again. An object rebuilt after the preview is left out, and the rest is applied.
+`--apply` uses the objects as the last preview compared them. If the mapping, the settings, the project path, `--rebuilt-root`, `--object` or `--all` differ from that preview, it writes nothing, and you preview again. An object rebuilt after the preview is left out, and the rest is applied. If an object couldn't be read and has changed since, nothing is written, and you preview again.
 
 To choose the rows yourself, add `--preview-file NEW_FILE` to the preview, change the `ticked` fields of symbols and relocations in that file, and apply with `--include-ticked FILE`.
 

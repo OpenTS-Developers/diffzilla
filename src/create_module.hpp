@@ -26,6 +26,8 @@ struct CreateModuleSymbol {
     bool code = false, comdat = false, complete = false, captured = false;
     // Paired by name or by a saved pair: not an emission of a folded function and not a replicated copy.
     bool ordinary = true;
+    // External in your object, so no other object of the original can define the name.
+    bool external = false;
     std::size_t definition = 0;
     CreateModuleScore score;
     std::vector<Reference> fields;
@@ -53,6 +55,11 @@ struct CreateModuleInput {
     }
 };
 std::size_t create_module_symbol_bytes(const std::vector<CreateModuleSymbol>&);
+// A file that the comparison could not read. Its symbols are unknown, so any of them can be in the original.
+struct CreateModuleUnreadable {
+    std::filesystem::path file;
+    ImageObjectStamp stamp;
+};
 struct CreateModuleIndex;
 struct ReferenceLink;
 struct CreateModuleCapture {
@@ -63,6 +70,7 @@ struct CreateModuleCapture {
     std::shared_ptr<const detail::MappingRecordDigests> record_digests;
     ImageModeOptions comparison;
     std::vector<CreateModuleInput> objects;
+    std::vector<CreateModuleUnreadable> unreadable;
     std::shared_ptr<const CreateModuleIndex> index;
 };
 void capture_create_module_record_digests(CreateModuleCapture&, const CreateModuleCapture* previous,

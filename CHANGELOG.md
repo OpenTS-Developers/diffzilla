@@ -36,7 +36,7 @@
 - `link-aliases` no longer fails with "duplicate object path" when two members of a library have the same name. The first one gives its aliases, and the row of the other one says why it can't.
 - `import-names` tells apart DLL names that differ only in case, such as `USER32.DLL` and `USER32.dll`, when an executable imports from both. Before, a library also renamed the imports that came from the other one.
 - `import-names` reads the import libraries of Watcom 10.5. Before, no import matched them.
-- `create-module --apply` and `move-symbol-owner --apply` work when an object or library can't be read. They leave it out and say so. Before, they failed with "The last comparison is no longer available", also after a new preview.
+- `create-module --apply` and `move-symbol-owner --apply` work when an object or library can't be read. They leave it out and say so. Variables, statics and constants then start unticked, because the file can have them too. Before, they failed with "The last comparison is no longer available", also after a new preview.
 - `--name-proposals` no longer ticks a row that would rename a symbol, because `names-list` skips it without `--rename-ticked`. To rename, set `ticked` to 1 and use that option.
 - `diff --symbol NAME --rebuilt-object OBJ` compares the symbol of that object's module when several modules have one of that name, such as a static. Before, it failed with "Ambiguous mapped linkage name".
 - `import-names` refuses a library that gives an import a blank name, or a name with control characters or invalid UTF-8. Before, it stored that name.

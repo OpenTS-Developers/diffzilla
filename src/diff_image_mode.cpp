@@ -4373,6 +4373,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         module_symbol.state = row.value("state", "incomplete");
                         module_symbol.score = create_module_score(row);
                     }
+                    module_symbol.external = external;
                     module_symbol.definition = index;
                     module_symbols.push_back(std::move(module_symbol));
                 }
@@ -5981,6 +5982,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for (auto& object : module_capture->objects)
             object.result_sha256 = sha256(row_digests[{object.path, object.member}]);
         capture_create_module_constants(*module_capture, reference_links, image.image_base());
+        std::set<std::string_view> unreadable;
+        for (const auto& row : captured_inputs->rejected) unreadable.insert(row.at("path").get_ref<const std::string&>());
+        for (const auto& [path, count] : captured_inputs->rejected_omitted) { (void)count; unreadable.insert(path); }
+        for (const auto& stamp : captured_inputs->inventory)
+            if (unreadable.contains(stamp.path))
+                module_capture->unreadable.push_back({options.rebuilt_object ? *options.rebuilt_object
+                    : resolve_settings_path(*options.rebuilt_root, stamp.path), stamp});
         std::vector<SharedStatic> shared_statics;
         for (std::size_t n = 0; n < competitions.size(); ++n) {
             const auto symbol = competition_symbols.find(n);
@@ -6006,6 +6014,11 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         bytes=sizeof(CreateModuleCapture)+module_capture->objects.capacity()*sizeof(CreateModuleInput);
         const auto charge=[&](const std::string& s){bytes+=s.capacity()+64;};
         charge(module_capture->image_sha256);
+        bytes += module_capture->unreadable.capacity() * sizeof(CreateModuleUnreadable);
+        for (const auto& file : module_capture->unreadable) {
+            charge(file.stamp.path);
+            bytes += file.file.native().capacity() * sizeof(std::filesystem::path::value_type);
+        }
         for(const auto& object:module_capture->objects) {
             for(const auto* s:{&object.key,&object.path,&object.identity,&object.member,&object.content_sha256,&object.result_sha256,&object.problem,&object.module,&object.unit,&object.stamp.path,&object.stamp.member}) charge(*s);
             bytes += object.file.native().capacity() * sizeof(std::filesystem::path::value_type);

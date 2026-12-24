@@ -432,7 +432,7 @@ Writes a module for an object below `--rebuilt-root` into the mapping, and makes
 
 - **Stale preview.** `--apply` writes nothing and returns 1 when no preview is stored, or when the mapping, the settings (`diff.toml` or `.local/diff.toml`), the project path, the `--rebuilt-root` or the request (`--object`, `--all`) differs from that preview. Preview again.
 - **Changed objects.** An object that changed after the preview is left alone, and the rest is applied.
-- **Unreadable objects.** An object or library that can't be read is left out, and stderr gives its path and the reason. `--apply` uses the rest.
+- **Unreadable objects.** An object or library that can't be read is left out, and stderr gives its path and the reason. The file can define or use the same symbols as your other objects, so only rows that it can't change start ticked: external functions whose bytes and references match completely, and relocations and functions in allocations that the module has already. All other rows, such as variables, statics and constants without a name, start unticked with the code `owner-not-certain`, and the reason gives the file. Rebuild the file or take it out of the folder, or tick the rows that you are sure about. If the file changes after the preview, `--apply` writes nothing, and you preview again.
 - **Statics in several objects.** Such a static is offered for an object only when a function or variable uses it that matches in everything else and that the module owns or gets in the same change. The contents of the static have to match too, and nothing of another object or module can lead to its address. Otherwise its row can't be ticked and says that the static is in several objects. A row with the code `needs-user` has nothing in the same change that uses it, and an `--apply` that ticks only the static is refused.
 - **Names that are not UTF-8.** An object that has such a symbol name is left alone with the code `name-not-utf8`. The message shows the name with `\xNN` for the bytes that are not ASCII.
 
@@ -475,6 +475,7 @@ diffzilla move-symbol-owner PROJECT --image EXE --rebuilt-root DIR --object OBJE
 Moves the original symbol `--symbol` (a stable ID) to the module of the object `--object` that defines it.
 
 - **`--preview`** prints the result and its warnings as JSON, and saves the comparison under `.local/move-symbol-owner`.
+- **Unreadable objects.** When an object or library can't be read, only an external function that matches completely can be moved, because the file can define any other symbol too. If the file changes after the preview, `--apply` is refused.
 - **`--apply`** uses that comparison. It writes nothing when the mapping, the settings, the project path, the `--rebuilt-root`, `--object` or `--symbol` differs from the preview, or when that object changed after it.
 
 ## mark-not-in-original and unmark-not-in-original

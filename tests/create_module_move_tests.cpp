@@ -8,6 +8,7 @@
 #include <iostream>
 using namespace diffzilla;
 namespace d = diffzilla::diff;
+namespace fs = std::filesystem;
 using diffzilla::test::need;
 namespace
 {
@@ -53,6 +54,29 @@ TEST_CASE(data_move_and_undo)
 TEST_CASE(reviewed_rename_moves_only_proven_duplicate)
 {
     move_and_undo(true, false);
+}
+TEST_CASE(unreadable_object_leaves_only_a_matching_function_to_move)
+{
+    for (const bool data : {false, true}) {
+        Fixture f(false, data);
+        const auto broken = f.objects / "broken.obj";
+        std::ofstream(broken, std::ios::binary) << "L\x01";
+        fs::last_write_time(broken, fs::last_write_time(broken) - std::chrono::minutes(1));
+        const auto inputs = f.collect();
+        const auto refusal = [&] {
+            try { (void)d::move_symbol_owner(*f.editor, f.image, inputs, "object:yours.obj", "chosen"); }
+            catch (const ValidationError& error) { return std::string(error.what()); }
+            return std::string{};
+        };
+        if (data) need(refusal().find("can belong to broken.obj, which could not be read") != std::string::npos, "A variable that an unreadable object can own was moved");
+        fs::remove(broken);
+        need(refusal().find("broken.obj could not be read, and changed or moved") != std::string::npos, "A move used a comparison without the changed file");
+        need(f.owner("chosen") == "old", "A refused move changed the owner");
+        if (data) continue;
+        std::ofstream(broken, std::ios::binary) << "L\x01";
+        fs::last_write_time(broken, fs::last_write_time(broken) - std::chrono::minutes(1));
+        need(d::move_symbol_owner(*f.editor, f.image, f.collect(), "object:yours.obj", "chosen") && f.owner("chosen") == "new", "A matching function was not moved");
+    }
 }
 TEST_CASE(changed_capture_is_refused)
 {

@@ -1258,6 +1258,33 @@ RowReason score_drop_reason(const CreateModuleScore& before, const CreateModuleS
     return {};
 }
 
+// What another object could change: it can define the same static or variable, or use it. A function is certain when its
+// name is external and its own bytes and references are the original's.
+bool certain_function(const CreateModuleSymbol& symbol)
+{
+    return symbol.code && symbol.external && symbol.ordinary && !symbol.comdat && symbol.captured && symbol.complete &&
+           symbol.score.percentages[0] == 100;
+}
+std::string unreadable_files(const CreateModuleCapture& capture)
+{
+    const auto others = capture.unreadable.size() - 1;
+    return capture.unreadable.front().stamp.path +
+        (others ? " and " + std::to_string(others) + (others == 1 ? " other file" : " other files") : std::string{});
+}
+std::string unreadable_owner(const CreateModuleCapture& capture, std::string_view subject)
+{
+    const bool one = capture.unreadable.size() == 1;
+    return std::string(subject) + " can belong to " + unreadable_files(capture) + ", which could not be read. Rebuild " +
+        (one ? "that file or take it" : "those files or take them") + " out of the folder, and compare again.";
+}
+// What the comparison could not read then can say now whose a symbol is.
+void require_same_unreadable(const CreateModuleCapture& capture, std::string_view next)
+{
+    for (const auto& unreadable : capture.unreadable)
+        if (image_object_stamp(unreadable.file, unreadable.stamp.path, unreadable.stamp.member) != unreadable.stamp)
+            throw ValidationError(unreadable.stamp.path + " could not be read, and changed or moved after the comparison. " + std::string(next));
+}
+constexpr std::string_view preview_again = "Compare the objects and preview Create module again.";
 void require_current_objects(const CreateModulePlanData& plan, bool only_applied = false)
 {
     for (const auto& object : plan.objects) {
@@ -2516,7 +2543,11 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         }
     const auto review_constants = [&](AddedObject& object) {
         for (auto& added : object.constants) {
-            const auto& range = added.range;
+            auto& range = added.range;
+            if (range.selectable && range.code.empty() && !capture->unreadable.empty()) {
+                range.code = "owner-not-certain";
+                range.reason = unreadable_owner(*capture, "These bytes") + " Or tick the row if you know that this object owns them.";
+            }
             added.ticked = range.selectable && (reviewed ? chosen.contains(added.allocation.id) : range.code.empty());
             object.review.push_back({{"symbol", added.allocation.id},
                 {"object_name", range.offset == range.end
@@ -2531,8 +2562,9 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     bool selection_changed = false;
     std::size_t offered_count = 0;
     for (auto& object : plan->objects) {
-        std::set<std::size_t> offered, included;
+        std::set<std::size_t> offered, included, in_own_allocation;
         for (const auto& symbol : object.symbols) {
+            if (!symbol.existing_owner.empty()) in_own_allocation.insert(symbol.input.definition);
             const auto* old = reviewed_row(object,symbol.input.definition);
             if (!reviewed || (old && old->at("selectable").get<bool>())) offered.insert(symbol.input.definition);
         }
@@ -2569,6 +2601,12 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     code = "already-owned";
                 }
             }
+            const bool drops = selectable && !reason.empty();
+            // Nothing shows that a file that could not be read doesn't define or use the symbol.
+            if (selectable && !reviewed && !capture->unreadable.empty() && !certain_function(symbol) && !in_own_allocation.contains(symbol.definition)) {
+                reason += (reason.empty() ? "" : " ") + unreadable_owner(*capture, symbol.object_name) + " Or tick the row if you know that this object owns it.";
+                code = "owner-not-certain";
+            }
             const bool checked = selectable && (reviewed ? chosen.contains(symbol.symbol) : reason.empty());
             if (checked) included.insert(symbol.definition);
             const auto original = symbols.find(symbol.symbol);
@@ -2579,7 +2617,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                 {"before", symbol.score.percentages[0]}, {"after", after.percentages[0]},
                 {"before_code", symbol.score.percentages[1]}, {"after_code", after.percentages[1]},
                 {"included_after", after.percentages[0]}, {"included_after_code", after.percentages[1]},
-                {"selectable", selectable}, {"ticked", checked}, {"score_drops", selectable && !reason.empty()},
+                {"selectable", selectable}, {"ticked", checked}, {"score_drops", drops},
                 {"code", code}, {"reason", reason}});
         }
         selection_changed |= std::erase_if(object.symbols, [&](const auto& symbol) { return !included.contains(symbol.input.definition); }) != 0;
@@ -2966,6 +3004,7 @@ CreateModulePlan select_create_module_symbols(const ProjectReadView& model, cons
 {
     if (!reviewed.data_) throw ValidationError("Preview Create module first");
     require_reviewed(*reviewed.data_);
+    require_same_unreadable(*reviewed.data_->snapshot.create_module_capture(), preview_again);
     if (!omit_changed_objects) require_current_objects(*reviewed.data_);
     if (!expected_digest.empty() && reviewed.digest() != expected_digest)
         throw ValidationError("The comparison changed after the preview. Preview Create module again.");
@@ -3045,6 +3084,7 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
     verify_project_image(model.image(),image);require_converted_relocations(model.materialize());
     const auto& original=*reviewed.data_;
     if(const auto changed=preview_change(model,original,"Preview");!changed.empty()) throw ValidationError(changed);
+    require_same_unreadable(*original.snapshot.create_module_capture(), preview_again);
     if (original.explicit_selection) {
         require_current_objects(original, true);
         return reviewed;
@@ -3223,6 +3263,7 @@ void install_create_module(Project& project, const PeImage& image, const CreateM
     verify_project_image(project.image,image);require_converted_relocations(project);
     if(const auto changed=preview_change(detail::ProjectReadAccess::borrow(project),*plan.data_,"Preview");!changed.empty())
         throw ValidationError(changed);
+    require_same_unreadable(*plan.data_->snapshot.create_module_capture(), preview_again);
     if (plan.data_->explicit_selection) require_current_objects(*plan.data_, true);
     install(project,*plan.data_,control);
 }
@@ -3433,6 +3474,9 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
     if (!captured || definitions != 1 || !captured->captured || !captured->complete || !captured->size ||
         captured->comdat || captured->state == "ambiguous" || captured->state == "several-objects")
         throw ValidationError("This symbol needs a complete, unique non-COMDAT pair before moving its owner.");
+    require_same_unreadable(*capture, "Compare the objects again before moving a symbol.");
+    if (!capture->unreadable.empty() && !certain_function(*captured))
+        throw ValidationError(unreadable_owner(*capture, captured->object_name));
     for (const auto &own : project.diff_configuration.own())
         if (own.object == input->key && own.symbol == captured->object_name)
             throw ValidationError("Remove the Not in the original mark before moving this symbol.");

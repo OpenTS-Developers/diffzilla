@@ -359,6 +359,12 @@ void a_text_behind_the_last_reference_is_not_certain()
     World alone(original, {{"a.obj", a}});
     expect(alone, "0..4 ticked references, 4..8 offered contents constants-not-referenced");
     require(alone.rows()[1].at("reason").get<std::string>().find("nothing in this module leads to them") != std::string::npos, "the reason is another one");
+    World unreadable(original, {{"a.obj", a}});
+    const auto broken = unreadable.folder.path() / "objects" / "b.obj";
+    std::ofstream(broken, std::ios::binary) << "L\x01";
+    std::filesystem::last_write_time(broken, std::filesystem::last_write_time(broken) - std::chrono::minutes(1));
+    unreadable.preview();
+    expect(unreadable, "0..4 offered references owner-not-certain, 4..8 offered contents constants-not-referenced", "a.obj");
     // It takes nothing from the module that has it, and that module takes nothing from the first text.
     World world(original, {{"a.obj", a}, {"b.obj", b}});
     expect(world, "0..4 ticked references, 4..8 refused contents constants-in-several-objects", "a.obj");

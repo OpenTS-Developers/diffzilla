@@ -2426,7 +2426,7 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                     // The mark is the GUI's own pointer: the core reports such a symbol only by its code.
                     if (marked.contains(name))
                         reason = QString("%1 is marked Not in the original, so the module will leave it out.").arg(name);
-                    if (would_drop)
+                    if (would_drop && symbol["code"].toString() != "owner-not-certain")
                         reason = QString("Match drops from %1 to %2. Tick the row to include it.").arg(score(before), score(after));
                     // The note on pointers left as numbers is the reason's second line.
                     const auto note_text = symbol["note"].toString();
