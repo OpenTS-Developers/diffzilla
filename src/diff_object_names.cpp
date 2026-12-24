@@ -1,6 +1,7 @@
 #include "diff_object_names.hpp"
 #include "base_relocations.hpp"
 #include "compiler_fill.hpp"
+#include "same_object_path.hpp"
 #include "x86_decoder.hpp"
 #include "diffzilla/image.hpp"
 #include "diffzilla/task.hpp"
@@ -114,7 +115,12 @@ public:
                 if (bytes[at] == std::byte{0xe9} || (at && bytes[at - 1] == std::byte{0x0f} && (bytes[at] & std::byte{0xf0}) == std::byte{0x80})) note(target, jumps_);
             }
             areas_.push_back({section.rva, bytes});
-            for (std::size_t at = 0; at + 4 <= bytes.size(); ++at) grams_.push_back({word(bytes, at), static_cast<std::uint32_t>(section.rva + at)});
+            for (std::size_t at = 0; at + 4 <= bytes.size(); ++at) {
+                const auto value = word(bytes, at);
+                grams_.push_back({value, static_cast<std::uint32_t>(section.rva + at)});
+                // Without a relocation table, each address in code can be a part of a jump table.
+                if (recorded_.empty()) note(value, jumps_);
+            }
         }
         // In code such a field can be a jump table, which leads into functions.
         for (const auto field : recorded_)
@@ -216,12 +222,15 @@ struct MappedNames {
         for (const auto& s : model.symbols()) {
             if (!s.rva) continue;
             at.emplace(s.rva->value, &s);
+            if (s.binding == SymbolBinding::Local) statics.emplace(s.name, &s);
             if (s.binding == SymbolBinding::External) {
                 const auto [it, added] = externals.emplace(s.name, s.rva->value);
                 if (!added && it->second != s.rva->value) it->second.reset();
             }
             if (s.size) extents.push_back({s.extent_start().value, s.extent_end(), &s});
         }
+        for (const auto& module : model.modules()) object_paths.emplace(module.id, module.object_path);
+        for (const auto& c : model.contributions()) modules.emplace(c.id, c.module_id);
         std::ranges::sort(extents, {}, &Extent::start);
         for (std::size_t i = 1; i < extents.size(); ++i)
             if (extents[i - 1].end > extents[i].end) { extents[i].end = extents[i - 1].end; extents[i].symbol = extents[i - 1].symbol; }
@@ -234,6 +243,18 @@ struct MappedNames {
         const auto& before = *std::prev(after);
         return before.end > rva && before.symbol->rva->value != rva ? before.symbol : nullptr;
     }
+    // The static with this name that the mapping has for the object at `path`. Without a module it can be of any object
+    // that has one, so it counts only if `one_object` does.
+    const ProjectSymbol* own_static(std::string_view name, std::string_view path, bool one_object) const
+    {
+        const ProjectSymbol* unowned = nullptr;
+        for (auto [first, last] = statics.equal_range(name); first != last; ++first) {
+            const auto module = modules.find(first->second->contribution_id);
+            if (module == modules.end()) { if (one_object) unowned = first->second; continue; }
+            if (const auto object = object_paths.find(module->second); object != object_paths.end() && detail::same_object_path(object->second, path)) return first->second;
+        }
+        return unowned;
+    }
     bool ends_at(std::uint32_t rva) const
     {
         const auto after = std::ranges::lower_bound(extents, rva, {}, &Extent::start);
@@ -243,15 +264,34 @@ struct MappedNames {
     std::multimap<std::uint32_t, const ProjectSymbol*> at;
     std::unordered_map<std::string_view, std::optional<std::uint32_t>> externals; // Without a value: at several addresses.
     std::vector<Extent> extents;
+    std::multimap<std::string_view, const ProjectSymbol*> statics;
+    std::unordered_map<std::string_view, std::string_view> modules, object_paths; // Of an allocation, and of a module.
 };
 
 // Something that a field leads to: an external name, or a place in one object.
 using Destination = std::tuple<std::size_t, std::uint64_t, std::uint64_t, std::string_view>;
+// What the original has where a field of your code leads.
+struct Finding {
+    enum class State { Open, Confirmed, Against } state = State::Open;
+    std::string text;
+    std::size_t bytes = 0; // How many of them say so.
+    bool other_code = false; // The function there is not yours, or it is changed.
+};
+struct Followed {
+    Destination target;
+    std::int64_t address = 0;
+    std::string name;
+    Finding finding;
+};
 struct Place {
     std::uint32_t start = 0, entry = 0;
     std::string start_shown;
-    std::string problem; // Something that a field leads to is not what the object has there.
-    std::vector<std::pair<Destination, std::int64_t>> leads_to;
+    std::vector<Followed> leads_to;
+    const Followed* against() const
+    {
+        const auto found = std::ranges::find(leads_to, Finding::State::Against, [](const Followed& f) { return f.finding.state; });
+        return found == leads_to.end() ? nullptr : &*found;
+    }
 };
 struct Function {
     std::size_t object = 0, symbol = 0;
@@ -261,99 +301,434 @@ struct Function {
     std::size_t size = 0, compared = 0;
     std::vector<Place> places;
     std::string problem;
+    std::string confirmed; // What shows that it is this function, if it is known.
 };
 
-// The contents of an item in your object against the original's at `address`. No value: nothing to compare.
-std::optional<bool> same_contents(const PeImage& image, const Object& object, std::size_t index, std::int64_t offset, std::int64_t address)
+// Follows the fields of your code and data to what the original has there.
+class Follower
 {
-    const auto& section = object.sections()[index];
-    if ((section.storage != Storage::Data && section.storage != Storage::ReadOnlyData) || offset < 0 || offset >= section.size) return {};
-    const auto bytes = object.bytes(section);
-    if (bytes.size() != section.size) return {};
-    // To the next thing that a reference or a name shows, or to a field that the link fills in.
-    std::uint64_t end = std::min<std::uint64_t>(section.size, offset + maximum_content);
-    const auto start = static_cast<std::uint32_t>(offset);
-    const auto incoming = object.incoming_addresses(index);
-    if (const auto next = std::ranges::upper_bound(incoming, start, {}, &IncomingAddress::offset); next != incoming.end()) end = std::min<std::uint64_t>(end, next->offset);
-    const auto symbols = object.section_symbols(index);
-    if (const auto next = std::ranges::upper_bound(symbols, start, {}, [&](std::uint32_t i) { return object.symbols()[i].value; }); next != symbols.end())
-        end = std::min<std::uint64_t>(end, object.symbols()[*next].value);
-    for (const auto n : object.relocations_by_offset(index)) {
-        const auto& field = section.relocations[n];
-        if (field.offset >= end) break;
-        if (std::uint64_t(field.offset) + std::max<unsigned>(field.width, 4) > start) { end = std::max(field.offset, start); break; }
+public:
+    struct Definition { std::size_t object = 0, symbol = 0; };
+    struct Code {
+        std::vector<std::byte> bytes;
+        std::vector<bool> linked;
+        std::uint64_t address = 0;
+        std::uint32_t lead = 0;
+        std::size_t compared = 0;
+    };
+    const Code& code_of(const Definition& definition) const
+    {
+        const auto [it, added] = codes_.try_emplace({definition.object, definition.symbol});
+        auto& out = it->second;
+        if (!added) return out;
+        detail::task_checkpoint(control_);
+        const auto& object = *objects_[definition.object].object;
+        const auto yours = read_rebuilt_symbol(object, definition.symbol, control_);
+        out.linked = linked_bytes(object, *object.symbols()[definition.symbol].section, yours.address, yours.bytes.size());
+        const auto size = code_end(yours.bytes, yours.lead, out.linked, profile_);
+        out.linked.resize(size);
+        out.bytes.assign(yours.bytes.begin(), yours.bytes.begin() + static_cast<std::ptrdiff_t>(size));
+        out.address = yours.address;
+        out.lead = static_cast<std::uint32_t>(yours.lead);
+        out.compared = static_cast<std::size_t>(std::ranges::count(out.linked, false));
+        return out;
     }
-    if (end <= start) return {};
-    const auto mine = bytes.subspan(start, static_cast<std::size_t>(end - start));
-    const auto rva = address - std::int64_t(image.image_base());
-    if (rva < 0 || rva >= image.image_size()) return false;
-    const Rva at{static_cast<std::uint32_t>(rva)};
-    if (image.file_offset(at, mine.size())) return std::ranges::equal(image.read(at, mine.size()), mine);
-    return section_fill(image, at.value, at.value + mine.size()) == SectionFill::ZeroFilled
-        && std::ranges::all_of(mine, [](std::byte b) { return b == std::byte{}; });
+    Follower(const PeImage& image, std::span<const NameObject> objects, const OriginalCode& code, const MappedNames& mapped,
+             const ToolchainProfile& profile, const NativeTaskControl* control)
+        : image_(image), objects_(objects), code_(code), mapped_(mapped), profile_(profile), control_(control)
+    {
+        for (std::size_t n = 0; n < objects.size(); ++n) {
+            detail::task_checkpoint(control);
+            if (!objects[n].object) continue;
+            const auto symbols = objects[n].object->symbols();
+            for (std::size_t i = 0; i < symbols.size(); ++i) {
+                if (external_definition(symbols[i]) && symbols[i].section) definitions_[symbols[i].name].push_back({n, i});
+                if (symbols[i].storage_class == 3 && !symbols[i].section_symbol) ++statics_[symbols[i].name];
+            }
+        }
+    }
+    // The name of another function of your objects that fits at the place as well: the same code, and nothing speaks
+    // against what it refers to. The mapping can have that function elsewhere, and then it is not here.
+    std::string other_fits(const Function& function, const Place& place)
+    {
+        if (same_code_.empty())
+            for (std::size_t n = 0; n < objects_.size(); ++n) {
+                if (!objects_[n].object) continue;
+                const auto symbols = objects_[n].object->symbols();
+                for (std::size_t i = 0; i < symbols.size(); ++i) {
+                    const auto& s = symbols[i];
+                    if (!s.section || !s.function() || objects_[n].object->sections()[*s.section].storage != Storage::Code) continue;
+                    if (!static_definition(s)) {
+                        if (!external_definition(s)) continue;
+                        const auto& first = definitions_.at(s.name).front();
+                        if (first.object != n || first.symbol != i) continue;
+                        if (const auto known = mapped_.externals.find(s.name); known != mapped_.externals.end()) continue;
+                    }
+                    const auto& code = code_of({n, i});
+                    if (code.compared >= second_name_bytes) same_code_.emplace(hash(code), Definition{n, i});
+                }
+            }
+        const auto& mine = code_of({function.object, function.symbol});
+        for (auto [first, last] = same_code_.equal_range(hash(mine)); first != last; ++first) {
+            const auto [n, i] = std::pair{first->second.object, first->second.symbol};
+            const auto& symbol = objects_[n].object->symbols()[i];
+            if (symbol.name == function.name) continue;
+            const auto& theirs = code_of(first->second);
+            if (theirs.linked != mine.linked || theirs.lead != mine.lead) continue;
+            const auto& own = objects_[function.object].object->symbols()[function.symbol];
+            if (n == function.object && symbol.section == own.section && symbol.value == own.value) continue;
+            Function other{n, i, nullptr, symbol.name, static_definition(symbol), mine.bytes.size(), mine.compared, {}, {}};
+            Place there;
+            there.start = place.start;
+            there.entry = place.entry;
+            if (follow(there, other, read_rebuilt_symbol(*objects_[n].object, i, control_)) && !there.against()) return symbol.name;
+        }
+        return {};
+    }
+    // False: this is other code that only has the same bytes between the fields.
+    bool follow(Place& place, const Function& function, const SymbolInput& yours) const
+    {
+        const auto& object = *objects_[function.object].object;
+        const auto section_index = *object.symbols()[function.symbol].section;
+        const auto& section = object.sections()[section_index];
+        const auto begin = yours.address;
+        const auto original = code_.bytes(place.start, function.size);
+        const std::int64_t base = image_.image_base();
+        auto recorded = code_.recorded(place.start, function.size);
+        for (const auto n : object.relocations_by_offset(section_index)) {
+            const auto& field = section.relocations[n];
+            if (field.offset < begin) continue;
+            if (field.offset >= begin + function.size) break;
+            const auto offset = static_cast<std::uint32_t>(field.offset - begin);
+            const auto value = word(original, offset);
+            const auto rva = place.start + offset;
+            std::int64_t destination = value;
+            const auto& target = object.symbols()[field.target];
+            if (field.raw_type == relative_field) {
+                destination = base + static_cast<std::uint32_t>(rva + 4 + value);
+            } else {
+                const bool in_image = value >= image_.image_base() && value - image_.image_base() < image_.image_size();
+                if (code_.records_addresses()) {
+                    const bool is_recorded = !recorded.empty() && recorded.front() == rva;
+                    if (is_recorded) recorded = recorded.subspan(1);
+                    if (is_recorded != in_image) return false;
+                }
+                // A fixed value of the compiler, such as __except_list.
+                if (!in_image) {
+                    if (target.section) return false;
+                    continue;
+                }
+            }
+            if (target.section == section_index && target.location == Location::Defined) {
+                const auto local = std::int64_t(target.value) + field.addend;
+                if (local >= std::int64_t(begin) && local < std::int64_t(begin + yours.size)) {
+                    if (destination != base + place.start + (local - std::int64_t(begin))) return false;
+                    continue;
+                }
+            }
+            if (target.weak) continue;
+            const bool external = target.storage_class == 2 && !target.name.empty();
+            if (!external && !target.section) continue;
+            // A constant of Watcom has no symbol of its own, so the offset is part of what it is.
+            const auto address = target.section_symbol ? destination : destination - field.addend;
+            if (external)
+                if (const auto known = mapped_.externals.find(target.name); known != mapped_.externals.end() && known->second && address != base + *known->second)
+                    return false;
+            Followed followed;
+            followed.target = external ? Destination{0, 0, 0, target.name}
+                : Destination{function.object + 1, *target.section,
+                              static_cast<std::uint64_t>(std::int64_t(target.value) + (target.section_symbol ? field.addend : 0)), {}};
+            followed.address = address;
+            followed.name = target.section_symbol || target.name.empty() || numbered_compiler_name(target.name) ? std::string("a constant") : target.name;
+            if (std::ranges::any_of(place.leads_to, [&](const Followed& f) { return f.target == followed.target && f.address == address; })) continue;
+            followed.finding = judge(function.object, field, address, 0);
+            place.leads_to.push_back(std::move(followed));
+        }
+        // An address in the original where your object has a plain number.
+        return recorded.empty();
+    }
+
+private:
+    static std::uint64_t hash(const Code& code)
+    {
+        std::uint64_t value = 14695981039346656037u;
+        for (std::size_t n = 0; n < code.bytes.size(); ++n)
+            value = (value ^ (code.linked[n] ? 256u : std::to_integer<unsigned>(code.bytes[n]))) * 1099511628211u;
+        return value;
+    }
+    static Finding against(std::string text) { return {Finding::State::Against, std::move(text), 0}; }
+
+    // `address` is where the original has the target itself, without the addend.
+    Finding judge(std::size_t from, const Relocation& field, std::int64_t address, unsigned depth) const
+    {
+        const auto& object = *objects_[from].object;
+        const auto& target = object.symbols()[field.target];
+        const auto rva = address - std::int64_t(image_.image_base());
+        const auto* section = rva < 0 ? nullptr : section_at(image_, static_cast<std::uint64_t>(rva));
+        if (!section) return against("the original has nothing there");
+        const auto at = static_cast<std::uint32_t>(rva);
+        if ((field.raw_type == relative_field || target.function()) && !executable(*section)) return against("the original has data there");
+        const bool named = !target.section_symbol && !target.name.empty() && !numbered_compiler_name(target.name);
+        const bool external = target.storage_class == 2;
+        const auto [first, last] = mapped_.at.equal_range(at);
+        if (named) {
+            for (auto it = first; it != last; ++it) {
+                if (it->second->name != target.name) continue;
+                // The linker doesn't connect an external to a static.
+                const bool is_static = it->second->binding == SymbolBinding::Local;
+                if (external && !target.section && is_static && !it->second->contribution_id.empty())
+                    return against("the mapping has a static of a module there");
+                // Without a module it can be the static of another object.
+                if (!external && is_static && mapped_.own_static(target.name, objects_[from].stamp.path, statics_.at(target.name) < 2) != it->second) continue;
+                return {Finding::State::Confirmed, "the mapping has it", 0};
+            }
+            for (auto it = first; it != last; ++it) {
+                if (!external && it->second->name == target.name) continue;
+                if (external && one_place(target.name, it->second->name)) return {Finding::State::Confirmed, "the mapping has " + it->second->name, 0};
+                return against("the mapping has " + it->second->name + " there");
+            }
+            if (const auto* around = mapped_.around(at)) return against("that is inside " + around->name);
+            if (external)
+                if (const auto known = mapped_.externals.find(target.name); known != mapped_.externals.end() && known->second)
+                    return against("the mapping has it at " + hex(image_.image_base() + std::uint64_t(*known->second)));
+            if (!external)
+                if (const auto* own = mapped_.own_static(target.name, objects_[from].stamp.path, statics_.at(target.name) < 2)) return against("the mapping has it at " + hex(image_.image_base() + std::uint64_t(own->rva->value)));
+        }
+        Definition definition{from, field.target};
+        if (!target.section) {
+            const auto found = definitions_.find(target.name);
+            if (found == definitions_.end()) return {Finding::State::Open, "none of your objects defines it", 0};
+            definition = found->second.front();
+        }
+        const auto offset = std::int64_t(target.section_symbol ? target.value + field.addend : objects_[definition.object].object->symbols()[definition.symbol].value);
+        auto finding = contents(definition, offset, at, depth);
+        if (!named && finding.state != Finding::State::Confirmed) {
+            for (auto it = first; it != last; ++it) if (it->second->kind == SymbolKind::Function) return against("the mapping has " + it->second->name + " there");
+            if (const auto* around = mapped_.around(at)) return against("that is inside " + around->name);
+        }
+        return finding;
+    }
+
+    Finding contents(const Definition& definition, std::int64_t offset, std::uint32_t at, unsigned depth) const
+    {
+        const auto& object = *objects_[definition.object].object;
+        const auto section_index = *object.symbols()[definition.symbol].section;
+        const auto& section = object.sections()[section_index];
+        if (section.storage == Storage::Code)
+            return object.symbols()[definition.symbol].section_symbol ? Finding{Finding::State::Open, "nothing says which code it is", 0} : same_code(definition, at, depth);
+        if ((section.storage != Storage::Data && section.storage != Storage::ReadOnlyData) || offset < 0 || offset >= section.size)
+            return {Finding::State::Open, "it has no contents to compare", 0};
+        const auto bytes = object.bytes(section);
+        if (bytes.size() != section.size) return {Finding::State::Open, "it has no contents to compare", 0};
+        // To the next thing that a reference or a name shows.
+        const auto start = static_cast<std::uint32_t>(offset);
+        std::uint64_t end = std::min<std::uint64_t>(section.size, start + maximum_content);
+        const auto incoming = object.incoming_addresses(section_index);
+        if (const auto next = std::ranges::upper_bound(incoming, start, {}, &IncomingAddress::offset); next != incoming.end()) end = std::min<std::uint64_t>(end, next->offset);
+        const auto symbols = object.section_symbols(section_index);
+        if (const auto next = std::ranges::upper_bound(symbols, start, {}, [&](std::uint32_t i) { return object.symbols()[i].value; }); next != symbols.end())
+            end = std::min<std::uint64_t>(end, object.symbols()[*next].value);
+        const auto size = static_cast<std::size_t>(end - start);
+        std::vector<std::byte> original(size);
+        if (image_.file_offset(Rva{at}, size)) { const auto there = image_.read(Rva{at}, size); original.assign(there.begin(), there.end()); }
+        else if (section_fill(image_, at, at + size) != SectionFill::ZeroFilled) return against("the original has something else there");
+        const auto linked = linked_bytes(object, section_index, start, size);
+        std::size_t telling = 0;
+        for (std::size_t n = 0; n < size; ++n) {
+            if (linked[n]) continue;
+            if (original[n] != bytes[start + n]) return against("the original has something else there");
+            telling += original[n] != std::byte{};
+        }
+        // The addresses in it, such as the functions of a vtable.
+        std::size_t open = 0;
+        std::string first_open;
+        for (const auto n : object.relocations_by_offset(section_index)) {
+            const auto& field = section.relocations[n];
+            if (field.offset < start) continue;
+            if (std::uint64_t(field.offset) + 4 > end) break;
+            if (field.raw_type != absolute_field) continue;
+            const auto& target = object.symbols()[field.target];
+            const auto value = word(original, field.offset - start);
+            const auto address = std::int64_t(value) - (target.section_symbol ? 0 : field.addend);
+            if (depth >= 2) { ++open; continue; }
+            if (target.weak || (!target.section && target.storage_class != 2)) continue;
+            const auto finding = judge(definition.object, field, address, depth + 1);
+            const auto name = target.section_symbol || target.name.empty() ? std::string("a constant") : target.name;
+            if (finding.state == Finding::State::Against) return against("it refers to " + name + ", but " + finding.text);
+            if (finding.state == Finding::State::Open) { ++open; if (first_open.empty()) first_open = "it refers to " + name + ", and " + finding.text; }
+            else telling += 4 + finding.bytes;
+        }
+        if (open) return {Finding::State::Open, first_open, telling};
+        if (!telling) return {Finding::State::Open, "it has only zeros to compare", 0};
+        return {Finding::State::Confirmed, "its contents are the same", telling};
+    }
+
+    Finding same_code(const Definition& definition, std::uint32_t at, unsigned depth) const
+    {
+        const auto& mine = code_of(definition);
+        if (at < mine.lead) return {Finding::State::Open, "the code there is not the same", 0, true};
+        const auto start = at - mine.lead;
+        const auto* section = section_at(image_, start);
+        if (!section || !executable(*section) || !image_.file_offset(Rva{start}, mine.bytes.size())) return {Finding::State::Open, "the code there is not the same", 0, true};
+        const auto original = image_.read(Rva{start}, mine.bytes.size());
+        for (std::size_t n = 0; n < mine.bytes.size(); ++n)
+            if (!mine.linked[n] && original[n] != mine.bytes[n]) return {Finding::State::Open, "the code there is not the same", 0, true};
+        if (depth >= 2) return {Finding::State::Open, "its code is the same", mine.compared};
+        const auto& object = *objects_[definition.object].object;
+        const auto section_index = *object.symbols()[definition.symbol].section;
+        std::size_t open = 0;
+        for (const auto n : object.relocations_by_offset(section_index)) {
+            const auto& field = object.sections()[section_index].relocations[n];
+            if (field.offset < mine.address) continue;
+            if (field.offset >= mine.address + mine.bytes.size()) break;
+            const auto& target = object.symbols()[field.target];
+            if (target.weak || (!target.section && target.storage_class != 2)) continue;
+            const auto offset = static_cast<std::uint32_t>(field.offset - mine.address);
+            const auto value = word(original, offset);
+            const auto destination = field.raw_type == relative_field ? std::int64_t(image_.image_base()) + static_cast<std::uint32_t>(start + offset + 4 + value) : std::int64_t(value);
+            if (target.section == section_index) {
+                const auto local = std::int64_t(target.value) + field.addend;
+                if (local >= std::int64_t(mine.address) && local < std::int64_t(mine.address + mine.bytes.size())) continue;
+            }
+            if (field.raw_type != relative_field && (value < image_.image_base() || value - image_.image_base() >= image_.image_size())) {
+                if (target.section) return against("its code is the same, but not what it refers to");
+                continue;
+            }
+            const auto finding = judge(definition.object, field, target.section_symbol ? destination : destination - field.addend, depth + 1);
+            if (finding.state == Finding::State::Against) return against("its code refers to " + (target.name.empty() ? std::string("a constant") : target.name) + ", but " + finding.text);
+            open += finding.state == Finding::State::Open;
+        }
+        if (mine.compared < located_name_bytes) return {Finding::State::Open, "its code is the same, but it is short", mine.compared};
+        return {open ? Finding::State::Open : Finding::State::Confirmed, open ? "its code is the same, but not all that it refers to is known" : "its code is the same", mine.compared};
+    }
+
+    // Two names that an object gives one place.
+    bool one_place(std::string_view a, std::string_view b) const
+    {
+        const auto x = definitions_.find(a), y = definitions_.find(b);
+        if (x == definitions_.end() || y == definitions_.end()) return false;
+        for (const auto& p : x->second)
+            for (const auto& q : y->second) {
+                if (p.object != q.object) continue;
+                const auto symbols = objects_[p.object].object->symbols();
+                if (symbols[p.symbol].section == symbols[q.symbol].section && symbols[p.symbol].value == symbols[q.symbol].value) return true;
+            }
+        return false;
+    }
+
+    const PeImage& image_;
+    std::span<const NameObject> objects_;
+    const OriginalCode& code_;
+    const MappedNames& mapped_;
+    const ToolchainProfile& profile_;
+    const NativeTaskControl* control_;
+    std::unordered_map<std::string_view, std::vector<Definition>> definitions_;
+    mutable std::map<std::pair<std::size_t, std::size_t>, Code> codes_;
+    std::unordered_multimap<std::uint64_t, Definition> same_code_;
+    std::unordered_map<std::string_view, std::size_t> statics_; // How many of your objects have a static with the name.
+};
+
+// Instances of a template for other types often have the same code.
+bool template_instance(std::string_view name)
+{
+    // List<Unit>::Add is ?Add@?$List@VUnit@@@@... for Microsoft, and W?Add$:List$::1n$Unit$$n(...) for Watcom.
+    return name.starts_with("W?") ? name.find("$::") != std::string_view::npos : name.starts_with("?") && name.find("?$") != std::string_view::npos;
 }
 
-// Follows every field of the function at `place`. False: this is other code that only has the same bytes between the fields.
-bool check_place(Place& place, const Function& function, const Object& object, const SymbolInput& yours, const OriginalCode& code,
-                 const PeImage& image, const MappedNames& mapped)
+// The functions next to a function in its object. The linker leaves them in that order, so they are next to it in the original.
+class Neighbours
 {
-    const auto section_index = *object.symbols()[function.symbol].section;
-    const auto& section = object.sections()[section_index];
-    const auto begin = yours.address;
-    const auto original = code.bytes(place.start, function.size);
-    const std::int64_t base = image.image_base();
-    auto recorded = code.recorded(place.start, function.size);
-    for (const auto n : object.relocations_by_offset(section_index)) {
-        const auto& field = section.relocations[n];
-        if (field.offset < begin) continue;
-        if (field.offset >= begin + function.size) break;
-        const auto offset = static_cast<std::uint32_t>(field.offset - begin);
-        const auto value = word(original, offset);
-        const auto rva = place.start + offset;
-        std::int64_t destination = value;
-        if (field.raw_type == relative_field) {
-            destination = base + static_cast<std::uint32_t>(rva + 4 + value);
-        } else {
-            const bool in_image = value >= image.image_base() && value - image.image_base() < image.image_size();
-            if (code.records_addresses()) {
-                const bool is_recorded = !recorded.empty() && recorded.front() == rva;
-                if (is_recorded) recorded = recorded.subspan(1);
-                if (is_recorded != in_image) return false;
+public:
+    struct Around {
+        std::size_t functions = 0, compared = 0; // The located ones, with the function itself.
+        std::string mapped; // One that the mapping has.
+        bool plain = false; // One of them is not an instance of a template.
+    };
+    Neighbours(std::span<const NameObject> objects, const MappedNames& mapped, const Follower& follower, std::span<const Function> functions,
+               const NativeTaskControl* control)
+    {
+        std::map<std::pair<std::size_t, std::size_t>, const Function*> wanted;
+        std::set<std::size_t> used;
+        for (const auto& f : functions) { wanted.emplace(std::pair{f.object, f.symbol}, &f); used.insert(f.object); }
+        for (const auto n : used) {
+            detail::task_checkpoint(control);
+            const auto& object = *objects[n].object;
+            const auto symbols = object.symbols();
+            std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Item> items;
+            for (std::size_t i = 0; i < symbols.size(); ++i) {
+                const auto& s = symbols[i];
+                if (!s.section || !s.function() || s.section_symbol || s.name.empty() || s.location != Location::Defined || object.sections()[*s.section].storage != Storage::Code) continue;
+                Item item;
+                if (const auto found = wanted.find({n, i}); found != wanted.end()) item.function = found->second;
+                else if (external_definition(s)) {
+                    const auto known = mapped.externals.find(s.name);
+                    if (known == mapped.externals.end() || !known->second) continue;
+                    item.mapped = known->second;
+                    item.name = s.name;
+                } else continue;
+                const auto& code = follower.code_of({n, i});
+                item.section = static_cast<std::uint32_t>(*s.section);
+                item.begin = code.address;
+                item.lead = code.lead;
+                item.size = code.bytes.size();
+                item.compared = code.compared;
+                items.emplace(std::tuple{item.section, s.value, static_cast<std::uint32_t>(i)}, std::move(item));
             }
-            // A fixed value of the compiler, such as __except_list.
-            if (!in_image) {
-                if (object.symbols()[field.target].section) return false;
-                continue;
-            }
+            auto& list = objects_.emplace_back();
+            for (auto& [key, item] : items) list.push_back(std::move(item));
         }
-        const auto& target = object.symbols()[field.target];
-        const auto address = destination - field.addend;
-        if (target.section == section_index && target.location == Location::Defined) {
-            const auto local = std::int64_t(target.value) + field.addend;
-            if (local >= std::int64_t(begin) && local < std::int64_t(begin + yours.size)) {
-                if (destination != base + place.start + (local - std::int64_t(begin))) return false;
-                continue;
-            }
-        }
-        if (target.weak) continue;
-        if (target.storage_class == 2 && !target.name.empty()) {
-            if (const auto known = mapped.externals.find(target.name); known != mapped.externals.end() && known->second && address != base + *known->second)
-                return false;
-            place.leads_to.push_back({Destination{0, 0, 0, target.name}, address});
-        } else if (target.section) {
-            // A constant of Watcom has no symbol of its own, so the offset is part of what it is.
-            const auto offset_in_section = target.section_symbol ? std::int64_t(target.value) + field.addend : std::int64_t(target.value);
-            place.leads_to.push_back({Destination{function.object + 1, *target.section, static_cast<std::uint64_t>(offset_in_section), {}},
-                                      target.section_symbol ? destination : address});
-        }
-        if (target.section && target.location == Location::Defined && field.raw_type == absolute_field)
-            if (const auto same = same_contents(image, object, *target.section, std::int64_t(target.value) + field.addend, destination); same && !*same && place.problem.empty())
-                place.problem = "it uses " + (target.section_symbol || target.name.empty() ? std::string("a constant") : target.name)
-                    + ", and the original has something else at " + hex(static_cast<std::uint64_t>(destination));
     }
-    // An address in the original where your object has a plain number.
-    return recorded.empty();
-}
+    void link(const auto& valid)
+    {
+        around_.clear();
+        for (const auto& list : objects_) {
+            std::vector<const Item*> chain;
+            const auto start = [&](const Item& item) -> std::optional<std::uint32_t> {
+                if (item.function) return valid(*item.function) ? std::optional(item.function->places.front().start) : std::nullopt;
+                return *item.mapped >= item.lead ? std::optional(*item.mapped - item.lead) : std::nullopt;
+            };
+            const auto close = [&] {
+                Around around;
+                for (const auto* item : chain) {
+                    // An object can have two names at one place.
+                    if (item != chain.front() && item->section == item[-1].section && item->begin == item[-1].begin) continue;
+                    ++around.functions;
+                    if (!item->function) { around.mapped = item->name; continue; }
+                    around.plain = around.plain || !template_instance(item->function->name);
+                    around.compared += item->compared;
+                }
+                for (const auto* item : chain) if (item->function) around_[item->function] = around;
+                chain.clear();
+            };
+            for (const auto& item : list) {
+                const auto here = start(item);
+                if (!here) { close(); continue; }
+                if (!chain.empty()) {
+                    const auto& last = *chain.back();
+                    const auto before = std::uint64_t(*start(last));
+                    const auto end = before + last.size;
+                    const bool next = last.section == item.section ? *here - before == item.begin - last.begin : *here >= end && *here - end < 16;
+                    if (!next) close();
+                }
+                chain.push_back(&item);
+            }
+            close();
+        }
+    }
+    const Around& of(const Function& f) const { return around_.at(&f); }
+
+private:
+    struct Item {
+        const Function* function = nullptr;
+        std::optional<std::uint32_t> mapped;
+        std::string name;
+        std::uint32_t section = 0, lead = 0;
+        std::uint64_t begin = 0;
+        std::size_t size = 0, compared = 0;
+    };
+    std::vector<std::vector<Item>> objects_;
+    std::unordered_map<const Function*, Around> around_;
+};
 } // namespace
 
 LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, std::span<const NameObject> objects,
@@ -364,6 +739,7 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
     const auto profile = toolchain_profile(model.toolchain());
     const OriginalCode code(image, control);
     const MappedNames mapped(model);
+    Follower follower(image, objects, code, mapped, profile, control);
     std::vector<Function> functions;
     for (const auto& item : unpaired) {
         detail::task_checkpoint(control);
@@ -384,7 +760,7 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
                 Place place;
                 place.start = start;
                 place.entry = start + yours.lead;
-                if (!check_place(place, function, object, yours, code, image, mapped)) continue;
+                if (!follower.follow(place, function, yours)) continue;
                 place.start_shown = code.used(place.entry) ? "called or stored in the original"
                     : code.after_end(place.start, profile) && !code.jumped_to(place.entry) ? "after the end of another function, and nothing jumps to it"
                     : mapped.ends_at(place.start) ? "directly after another symbol" : "";
@@ -394,17 +770,18 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
         }
         functions.push_back(std::move(function));
     }
-    // One place for the name. A place where a field leads to other contents is left out only if there is another.
+    // One place for the name. A place that something speaks against is left out only if there is another.
     for (auto& function : functions) {
         auto& places = function.places;
-        if (places.size() > 1 && places.size() <= maximum_places && std::ranges::any_of(places, [](const Place& p) { return p.problem.empty(); }))
-            std::erase_if(places, [](const Place& p) { return !p.problem.empty(); });
+        if (places.size() > 1 && places.size() <= maximum_places && std::ranges::any_of(places, [](const Place& p) { return !p.against(); }))
+            std::erase_if(places, [](const Place& p) { return p.against() != nullptr; });
         if (places.empty()) continue;
         if (places.size() > maximum_places) function.problem = "More than " + std::to_string(maximum_places) + " places in the original have the code of " + function.name + ". Nothing shows which one it is.";
         else if (places.size() > 1) function.problem = std::to_string(places.size()) + " places in the original have the code of " + function.name + ". Nothing shows which one it is.";
         else if (function.compared < located_name_bytes)
             function.problem = function.name + " has only " + std::to_string(function.compared) + " bytes to compare without its relocations. " + std::to_string(located_name_bytes) + " are needed to show which function it is.";
-        else if (!places.front().problem.empty()) function.problem = "The code of " + function.name + " is the same, but " + places.front().problem + ".";
+        else if (const auto* wrong = places.front().against())
+            function.problem = "The code of " + function.name + " is the same, but it refers to " + wrong->name + " at " + hex(static_cast<std::uint64_t>(wrong->address)) + ", and " + wrong->finding.text + ".";
         else if (const auto* around = mapped.around(places.front().entry))
             function.problem = "The address is inside " + around->name + ". Correct its size in the mapper if " + function.name + " starts here.";
         else if (places.front().start_shown.empty()) function.problem = "The code of " + function.name + " is the same, but nothing shows that a function starts here.";
@@ -439,6 +816,10 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
             for (const auto* other : group)
                 if (other->name != f->name && f->problem.empty()) f->problem = other->name + " has the same code as " + f->name + ". Nothing shows which one is here.";
     }
+    for (auto& function : functions)
+        if (valid(function))
+            if (const auto other = follower.other_fits(function, function.places.front()); !other.empty())
+                function.problem = other + " has the same code as " + function.name + ". Nothing shows which one is here.";
     // Code that starts inside other code that was found is a part of it. The longer one has more bytes that agree.
     {
         std::vector<Function*> order;
@@ -454,30 +835,70 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
             }
         for (auto& [function, reason] : inside) function->problem = std::move(reason);
     }
-    // Everything that the functions lead to must have one address, whichever of them leads to it.
+    // What shows that it is this function and not another one with the same code.
+    Neighbours neighbours(objects, mapped, follower, functions, control);
+    std::unordered_set<const Function*> confirmed;
+    const auto own_place = [&](const Function& f) {
+        const auto& symbol = objects[f.object].object->symbols()[f.symbol];
+        return f.is_static ? Destination{f.object + 1, *symbol.section, symbol.value, {}} : Destination{0, 0, 0, f.name};
+    };
+    const auto address = [&](const Function& f) { return std::int64_t(image.image_base()) + f.places.front().entry; };
+    std::set<std::pair<Destination, std::int64_t>> located;
+    const auto agrees = [&](const Followed& f) { return f.finding.state == Finding::State::Confirmed || located.contains({f.target, f.address}); };
     for (bool again = true; again;) {
         again = false;
+        neighbours.link(valid);
+        confirmed.clear();
+        located.clear();
+        for (bool more = true; more;) {
+            more = false;
+            for (auto& function : functions) {
+                if (!valid(function) || confirmed.contains(&function)) continue;
+                detail::task_checkpoint(control);
+                const auto& refers = function.places.front().leads_to;
+                const auto& around = neighbours.of(function);
+                if (std::ranges::any_of(refers, [&](const Followed& f) { return f.finding.other_code && !agrees(f); })) continue;
+                if (!around.mapped.empty()) function.confirmed = "it is next to " + around.mapped + ", which the mapping has";
+                else if (template_instance(function.name) && !around.plain) continue;
+                else if (!refers.empty() && around.compared >= confirmed_name_bytes && std::ranges::all_of(refers, agrees)) function.confirmed = "everything that it refers to agrees";
+                else if (around.compared >= distinct_name_bytes)
+                    function.confirmed = around.functions > 1 ? "with the functions next to it, " + std::to_string(around.compared) + " bytes are the same" : "that is too much for another function to have by chance";
+                else continue;
+                confirmed.insert(&function);
+                located.insert({own_place(function), address(function)});
+                more = true;
+            }
+        }
+        // Everything that the functions lead to must have one address. If not, nothing shows which of them is right.
         std::map<Destination, std::map<std::int64_t, std::set<Function*>>> votes;
         for (auto& function : functions) {
-            if (!valid(function)) continue;
-            if (!function.is_static)
-                votes[Destination{0, 0, 0, function.name}][std::int64_t(image.image_base()) + function.places.front().entry].insert(&function);
-            for (const auto& [target, address] : function.places.front().leads_to) votes[target][address].insert(&function);
+            if (!confirmed.contains(&function)) continue;
+            votes[own_place(function)][address(function)].insert(&function);
+            for (const auto& f : function.places.front().leads_to) votes[f.target][f.address].insert(&function);
         }
         for (const auto& [target, addresses] : votes) {
             if (addresses.size() < 2) continue;
-            std::size_t most = 0, winners = 0;
-            for (const auto& [address, voters] : addresses) most = std::max(most, voters.size());
-            for (const auto& [address, voters] : addresses) winners += voters.size() == most;
-            for (const auto& [address, voters] : addresses) {
-                if (winners == 1 && voters.size() == most) continue;
+            for (const auto& [where, voters] : addresses)
                 for (auto* f : voters) {
                     if (!f->problem.empty()) continue;
                     const auto what = std::get<3>(target).empty() ? std::string("a static or a constant of its object") : std::string(std::get<3>(target));
-                    f->problem = "The code of " + f->name + " puts " + what + " at " + hex(static_cast<std::uint64_t>(address)) + ", and other functions put it at another address.";
+                    f->problem = "The code of " + f->name + " puts " + what + " at " + hex(static_cast<std::uint64_t>(where)) + ", and other functions put it at another address.";
                     again = true;
                 }
-            }
+        }
+    }
+    for (auto& function : functions) {
+        if (!valid(function) || confirmed.contains(&function)) continue;
+        const auto& refers = function.places.front().leads_to;
+        const auto& around = neighbours.of(function);
+        function.problem = "The code is the same, but nothing confirms that it is " + function.name + ": ";
+        auto open = std::ranges::find_if(refers, [&](const Followed& f) { return f.finding.other_code && !agrees(f); });
+        if (open == refers.end() && template_instance(function.name) && !around.plain) function.problem += "another instance of the template can have the same code.";
+        else {
+            if (open == refers.end()) open = std::ranges::find_if_not(refers, agrees);
+            if (open != refers.end())
+                function.problem += "it refers to " + open->name + " at " + hex(static_cast<std::uint64_t>(open->address)) + ", and " + open->finding.text + ".";
+            else function.problem += "only " + std::to_string(around.compared) + " bytes are the same, and another function can have them too.";
         }
     }
     for (const auto& function : functions) {
@@ -491,7 +912,7 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
         const auto listed = [&] { out.keys.emplace_back(static_cast<std::size_t>(function.source - unpaired.data()), std::to_string(row.rva) + ":" + row.proposed); };
         if (valid(function)) {
             row.rva = function.places.front().entry;
-            row.evidence.push_back({function.name, std::to_string(function.compared) + " bytes are the same without the relocations; " + function.places.front().start_shown,
+            row.evidence.push_back({function.name, std::to_string(function.compared) + " bytes are the same without the relocations; " + function.places.front().start_shown + "; " + function.confirmed,
                                     image.image_base() + std::uint64_t(row.rva), 0});
             listed();
             out.proven.push_back({std::move(row)});

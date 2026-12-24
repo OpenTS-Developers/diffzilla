@@ -122,30 +122,35 @@ TEST_CASE(a_proved_unnamed_function_is_named_and_its_stored_call_becomes_exact) 
     need(check_project(f.editor->draft(),{},&f.image).empty(),"Check is not clean after naming");
 }
 // An original without a name in the mapping, and your object with three functions and a variable.
-//   0x1100 _big: 20 bytes and its call, once in the original   0x1180 and 0x11a0: the code of _twice, two times
-//   0x11c0 _short: 9 bytes                                     0x3180 _count, 4 bytes
+//   0x1100 _big: a call, a variable and many bytes, once in the original
+//   0x11a0 and 0x11c0: the code of _twice, two times           0x11e0 _short: 8 bytes
+//   0x3180 _count, 4 bytes
 struct LocateFixture : Fixture {
     bool other_code = false, other_data = false, is_static = false, unused = false;
-    static std::vector<std::byte> code(unsigned seed) {
-        // push ebp; mov ebp,esp; mov eax,seed; add eax,[ebp+8]; imul eax,eax,seed+1; call; mov ecx,[data]; pop ebp; ret
-        return body({0x55, 0x8b, 0xec, 0xb8, seed, 1, 0, 0, 0x03, 0x45, 8, 0x69, 0xc0, seed + 1, 2, 0, 0, 0xe8, 0, 0, 0, 0, 0x8b, 0x0d, 0, 0, 0, 0, 0x5d, 0xc3});
+    unsigned more = 25; // Instructions of _big that lead nowhere. With fewer of them, another function could have its code.
+    static std::vector<std::byte> code(unsigned seed, unsigned more = 0) {
+        // push ebp; mov ebp,esp; mov eax,seed; add eax,[ebp+8]; imul eax,eax,seed+1; call; mov ecx,[data]; add eax,n ...; pop ebp; ret
+        auto out = body({0x55, 0x8b, 0xec, 0xb8, seed, 1, 0, 0, 0x03, 0x45, 8, 0x69, 0xc0, seed + 1, 2, 0, 0, 0xe8, 0, 0, 0, 0, 0x8b, 0x0d, 0, 0, 0, 0});
+        for (unsigned n = 0; n < more; ++n) for (const auto b : body({0x05, seed, n, 0, 0})) out.push_back(b);
+        for (const auto b : body({0x5d, 0xc3})) out.push_back(b);
+        return out;
     }
     void place(std::uint32_t rva, const std::vector<std::byte>& bytes) {
         auto at = parse_pe(original.bytes).file_offset(Rva{rva}, bytes.size()).value();
         for (const auto value : bytes) original.bytes.at(at++) = value;
     }
-    void place_code(std::uint32_t rva, unsigned seed) {
-        place(rva, code(seed));
+    void place_code(std::uint32_t rva, unsigned seed, unsigned more = 0) {
+        place(rva, code(seed, more));
         original.put_word(rva + 18, 0x1040 - (rva + 22));
         original.put_word(rva + 24, original.base() + 0x3180);
     }
     LocateFixture() { options.locate = true; }
     void prepare() {
         for (std::uint32_t at = 0x1100; at < 0x1200; at += 4) original.put_word(at, 0xcccccccc);
-        place_code(0x1100, 0x11);
+        place_code(0x1100, 0x11, more);
         if (other_code) original.put(0x1105, {9});
-        for (const auto at : {0x1140u, 0x1160u}) place_code(at, 0x33);
-        place(0x1180, body({0x8b, 0x44, 0x24, 4, 0x83, 0xc0, 0x15, 0xc3}));
+        for (const auto at : {0x11a0u, 0x11c0u}) place_code(at, 0x33);
+        place(0x11e0, body({0x8b, 0x44, 0x24, 4, 0x83, 0xc0, 0x15, 0xc3}));
         original.put_word(0x3180, other_data ? 6 : 5);
         original.project.symbols.clear();
         if (unused) return;
@@ -154,7 +159,7 @@ struct LocateFixture : Fixture {
         original.put_word(0x1021, 0x1100 - 0x1025);
     }
     void write_object(std::string name = "yours.obj", std::string twice = "_twice") {
-        std::vector<std::byte> text = code(0x11);
+        std::vector<std::byte> text = code(0x11, more);
         const auto pad = [&] { while (text.size() % 16) text.push_back(std::byte{0xcc}); };
         pad();
         const auto second = static_cast<std::uint32_t>(text.size());
@@ -179,7 +184,7 @@ TEST_CASE(a_function_without_a_name_is_found_by_its_code) {
     const auto& twice = f.row(plan, "_twice");
     need(!twice.ticked && twice.conflict.find("2 places") != std::string::npos, "A tie was ticked: " + twice.conflict);
     const auto& small = f.row(plan, "_short");
-    need(small.rva == 0x1180 && !small.ticked && small.conflict.find("8 bytes") != std::string::npos, "Too few bytes were ticked: " + small.conflict);
+    need(small.rva == 0x11e0 && !small.ticked && small.conflict.find("8 bytes") != std::string::npos, "Too few bytes were ticked: " + small.conflict);
     // The file goes back in as it is.
     const auto file = parse_names_list(d::name_proposals_csv(plan, f.image));
     const auto names = plan_names_list(f.editor->draft(), f.image, file);
@@ -215,6 +220,59 @@ TEST_CASE(located_code_is_not_ticked_against_other_evidence) {
         const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
         need(!row.ticked && row.conflict.find("static") != std::string::npos, "A static of two objects was ticked: " + row.conflict);
     }
+    // What the mapping has where the code leads.
+    const auto refused = [](auto change, std::string_view reason) {
+        LocateFixture f; f.prepare(); change(f); f.write_object(); f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+        need(!row.ticked && row.conflict.find(reason) != std::string::npos, "The mapping has something else where the code leads: " + row.conflict);
+    };
+    refused([](auto& f) { f.original.function("other", "_other", 0x1040); }, "it refers to _unknown at 0x401040, and the mapping has _other there");
+    refused([](auto& f) { f.original.data("dy", "_dy", 0x3180, 4); }, "it refers to _count at 0x403180, and the mapping has _dy there");
+    refused([](auto& f) { f.original.data("wide", "_wide", 0x3170, 0x20); }, "that is inside _wide");
+    refused([](auto& f) { f.original.put_word(0x1112, 0x3180 - 0x1116); }, "the original has data there");
+    // Your static is at another address.
+    LocateFixture f; f.prepare(); f.original.data("own", "_count", 0x31a0, 4, SymbolBinding::Local);
+    testing::PdbDiffFixture::write(f.objects / "yours.obj", coff({{".text", f.code(0x11, f.more), text_flags, {{18, 0, rel32}, {24, 1, dir32}}}, {".data", body({5, 0, 0, 0}), data_flags, {}}},
+        {{"_unknown", 0, 0, external, function_type}, {"_count", 0, 2, static_symbol}, {"_big", 0, 1, external, function_type}}));
+    f.open();
+    const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+    need(!row.ticked && row.conflict.find("the mapping has it at 0x4031a0") != std::string::npos, "The place of your own static did not count: " + row.conflict);
+}
+TEST_CASE(located_code_is_ticked_only_when_something_confirms_it) {
+    // Another program can have a different function with these bytes.
+    LocateFixture f; f.more = 0; f.prepare(); f.write_object(); f.open();
+    const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+    need(row.rva == 0x1100 && !row.ticked && row.selectable && row.conflict.find("nothing confirms that it is _big: it refers to _unknown at 0x401040") != std::string::npos,
+         "A name that nothing confirms was ticked: " + row.conflict);
+    // The function behind it in the object has a name in the mapping, and it is behind it in the original too.
+    LocateFixture g; g.more = 0; g.prepare(); g.place_code(0x1120, 0x33); g.write_object(); g.original.function("twice", "_twice", 0x1120); g.open();
+    const auto next = g.compare().name_proposals; const auto& confirmed = g.row(next, "_big");
+    need(confirmed.ticked && confirmed.evidence.front().instruction.find("it is next to _twice, which the mapping has") != std::string::npos,
+         "The function next to it did not confirm it: " + d::name_proposals_json(next).dump());
+    // Your object calls a function that the original has at another place in it.
+    LocateFixture h; h.more = 0; h.prepare(); h.write_object(); h.original.function("twice", "_twice", 0x11c0); h.open();
+    need(!h.row(h.compare().name_proposals, "_big").ticked, "A function that is not next to it confirmed it");
+}
+TEST_CASE(a_disagreement_about_one_address_unticks_every_side) {
+    // Two of three functions that are alike put _shared at one address, and the third puts it at another.
+    LocateFixture f; f.original.project.symbols.clear();
+    for (std::uint32_t at = 0x1040; at < 0x1200; at += 4) f.original.put_word(at, 0xcccccccc);
+    const std::array<const char*, 3> names{"_one", "_two", "_right"};
+    for (unsigned n = 0; n < 3; ++n) {
+        const auto rva = 0x1040 + 0x90 * n;
+        auto text = f.code(0x21 + n, 22);
+        f.place(rva, text);
+        f.original.put_word(rva + 18, 0x1010 - (rva + 22));
+        f.original.put_word(rva + 24, f.original.base() + (n == 2 ? 0x3190 : 0x3180));
+        testing::PdbDiffFixture::write(f.objects / (std::string(names[n]) + ".obj"), coff({{".text", text, text_flags, {{18, 0, rel32}, {24, 1, dir32}}}},
+            {{"_unknown", 0, 0, external, function_type}, {"_shared", 0, 0, external}, {names[n], 0, 1, external, function_type}}));
+    }
+    f.open();
+    const auto plan = f.compare().name_proposals;
+    for (const auto* name : names) {
+        const auto& row = f.row(plan, name);
+        need(!row.ticked && row.conflict.find("_shared") != std::string::npos, std::string(name) + " was ticked: " + row.conflict);
+    }
 }
 TEST_CASE(located_code_needs_a_sign_that_a_function_starts_there) {
     const auto ticked = [](std::initializer_list<unsigned> before, std::initializer_list<unsigned> jump) {
@@ -231,6 +289,8 @@ TEST_CASE(located_code_needs_a_sign_that_a_function_starts_there) {
     need(ticked({0xcc}, none) && ticked({0xc3}, none), "The end of the function before it did not count");
     need(!ticked({0x6f}, none), "Code in front of the place did not count");
     need(!ticked({0xc3}, jump), "A jump from the function before it did not count");
+    // Without base relocations, only its value shows that this is an entry of a jump table.
+    need(!ticked({0xc3}, {0x00u, 0x11u, 0x40u, 0x00u}), "An address in the code did not count");
     need(ticked({0xc3}, call) && ticked({0x6f}, call), "A call did not count");
 }
 TEST_CASE(a_located_static_goes_into_the_mapping_as_one) {
@@ -250,7 +310,7 @@ TEST_CASE(a_located_static_goes_into_the_mapping_as_one) {
 }
 TEST_CASE(a_second_name_comes_from_one_place_in_an_object) {
     LocateFixture f; f.prepare(); f.original.function("big", "_big", 0x1100);
-    auto text = f.code(0x11);
+    auto text = f.code(0x11, f.more);
     testing::PdbDiffFixture::write(f.objects / "yours.obj", coff({{".text", text, text_flags, {{18, 0, rel32}, {24, 1, dir32}}}, {".data", body({5, 0, 0, 0}), data_flags, {}}},
         {{"_unknown", 0, 0, external, function_type}, {"_count", 0, 2, external}, {"_big", 0, 1, external, function_type}, {"_alias", 0, 1, external, function_type}}));
     f.open();

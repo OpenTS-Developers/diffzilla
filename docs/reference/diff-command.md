@@ -250,9 +250,19 @@ A function found by its code is ticked when all of these are true:
 
 - All its bytes are the same as in the original, apart from relocated fields, and no other place in the original has them. With base relocations in the original, they are at the same fields.
 - At least 16 bytes have no relocation. The usual entry and exit of a function take up to 12, so fewer could belong to any small function.
-- What its fields refer to agrees with the mapping, with constants and strings compared by their contents, and with the other functions found.
+- Nothing speaks against what its fields refer to. The mapping has no other name there and does not have the name at another address, calls lead to code, and strings, constants and tables such as vtables have the same contents.
+- Something confirms the place, as in the next table.
+- No other function of your objects with the same code fits there, and all functions found agree about every address. If two of them do not, neither is ticked.
 - A function starts there: something calls the address or points to it, or it follows a return or fill and nothing jumps to it.
 - No other name was found for the place, no symbol of the mapping covers it, and the name is not used elsewhere.
+
+| What confirms it | Condition |
+|---|---|
+| A neighbour | The function next to it in the object has a name in the mapping, and is next to it in the original too. |
+| Everything it refers to | Each destination has the same name in the mapping, the same contents, or the same code, or was found in this run. The function and the found functions next to it have at least 64 equal bytes that no relocation covers. |
+| The amount of code | The function and the found functions next to it have at least 128 such bytes. |
+
+A field that leads to different code than in your objects confirms nothing, and the function is not ticked until the mapping has that name. Nor is an instance of a template on its own, because instances for other types often have the same code: a neighbour has to confirm it. `reason` says what is missing. A later round can tick the row, when the mapping has more names.
 
 For a function that is not found this way, up to three places with the same code are listed, or the most similar place from [Locate](#locate). None of them is ticked. `address` is where the function starts, after a jump table in front of it.
 
@@ -260,6 +270,7 @@ For a function that is not found this way, up to three places with the same code
 - **One name at two addresses** is not ticked.
 - **Mapped symbols.** A row that would rename a symbol needs `--rename-ticked` in `names-list`. A rename found only by code is not ticked. The binding of a mapped symbol is not proposed.
 - **Changed inputs.** `names-list` refuses rows whose object or mapping changed after the file was written.
+- **Objects of another version.** The code of a function that has not changed is the same, so the names of a related program can be used. A function that has another name or other parameters in that version is proposed with the name of your object.
 - **Older builds** skip rows with `proposal_record` `name-2`, which are the statics and second names.
 
 ### Masks in image mode
