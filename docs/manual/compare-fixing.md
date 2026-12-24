@@ -124,7 +124,7 @@ diffzilla doesn't read objects all the time. When your object changes on disk, t
 
 The status bar always shows when the compared object was written, read along with the object. After a rebuild it also shows what the build did to this symbol's score, such as `77.43% → 81.20%` or `score unchanged`. Two chips report a build that changed nothing:
 
-- **build failed**: the comparison still uses the object from before the build. The banner above the rows shows the build's first error. **Open** *file:line* opens that file, **Show build output** opens the build panel and **Copy log** copies the output.
+- **stale**: the comparison is out of date, and the tooltip says why. After a failed build, the banner above the rows shows the build's first error. **Open** *file:line* opens that file, **Show build output** opens the build panel and **Copy log** copies the output.
 - **object unchanged**: the build finished without changing this object. Either nothing needed compiling or the build wrote somewhere else.
 
 When the open object is the one that changed, diffzilla compares it first and shows its new scores, then compares the rest of the project in the background. The Project page totals update when that finishes. A Linked exe comparison does not delay the open object; only the rest of the project waits for it.
@@ -137,7 +137,11 @@ A rebuild can move a function within its object. The Symbol page then finds it a
 
 A failed build often deletes the object. The Symbol page then goes on showing the last diff, at the same row, and the banner says that the diff is from before the build. The same happens when the build is cancelled, or when the object is deleted, still being written or unreadable. Until the object can be read again, you cannot change the mapping from the old diff. The next good build updates the diff in place.
 
-The tree, the Object page and the Project page also show the last scores of a missing object, marked out of date. Click the open function on the Object page to go back to its diff. When you delete an object on purpose, press **F5** on the Project page to remove it from the scores. The open object, and objects missing after a failed build, are not removed.
+The tree, the Object page and the Project page also show the last scores of a missing object, marked out of date. The project totals follow the other objects and include these last scores; the Project page says how many objects are missing. Click the open function on the Object page to go back to its diff. The other functions of a missing object cannot be opened until you build it again.
+
+When you delete an object on purpose, press **F5** on the Project page to remove it from the scores. Two kinds of missing object are not removed: the one whose diff is open, and those that the last failed build deleted. Open another function, or build without errors, and press **F5** again.
+
+When a good build moves the open function to another object and deletes the old one, the banner says which object has the function now. **Open in** *object* opens it there.
 
 A locked, partial or unsupported object leaves the previous comparison in place, marked stale, with the error shown.
 

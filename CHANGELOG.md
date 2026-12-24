@@ -66,6 +66,11 @@
   Give the symbol and the functions that use it their modules to settle it. **Create module** still offers these functions, and offers the static with them when only functions of that object lead to it and its contents match. A comparison of one symbol, a project report and an image report without all objects can't check your other objects, and **View > Details** says so. A comparison with a package can't check it either.
 - A failed or cancelled build no longer closes the open function when the build deleted its object. The page goes on showing the last diff at the same row, and the banner says that the diff is from before the build. The next good build updates the diff in place.
 - The same applies when an object is deleted without a build, is still being written, or cannot be read. The Project page, the Object page and the tree go on showing the object's last scores, marked out of date.
+- While an object is missing, the project totals follow every other object and include the missing one's last scores. **F5** removes a missing object, except the one whose diff is open and those the last failed build deleted.
+- An object that is rewritten several times in quick succession no longer crashes diffzilla or leaves the page on an old comparison.
+- **Build when a source file changes** no longer turns itself off after a new comparison of the open object.
+- When a good build moves the open function to another object, the banner offers to open it there.
+- A failed build of the open object is reported in one banner with the first error. The **build failed** chip is gone.
 - The list of symbols to pair with now opens only when your object was read whole and does not have the function.
 - Rebuilding a library no longer closes the open function of that library.
 - The message that an object is gone disappears when the object is back.
