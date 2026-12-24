@@ -1006,7 +1006,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         }
         auto modules = address_users[rva];
         if (symbol) if (const auto found = users.find(symbol->id); found != users.end()) modules.insert(found->second.begin(), found->second.end());
-        return detail::static_refusal(plan.entries[row].name, modules, mapping.modules, file.rows[row].objects);
+        return detail::static_refusal(plan.entries[row].name, modules, mapping.modules, source_rows.at(plan.entries[row].line)->objects);
     };
     bool has_replacements = false;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {

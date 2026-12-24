@@ -773,6 +773,12 @@ TEST_CASE(a_refused_static_does_not_stop_the_other_rows)
     const auto [added, last] = applied(project, "address,name,binding\n" + va(names_function(0)) + ",_helper,local\n" + va(names_function(1)) + ",_other,local\n");
     need(added.counts.added == 1 && at_line(added, 2).reason.find("2 modules") != std::string::npos && named(last, "_other")->binding == SymbolBinding::Local,
          "A new static that two modules refer to was added: " + names_list_report(added));
+    // Lines that can't be read are in the plan too.
+    std::string unread;
+    for (int n = 0; n < 5000; ++n) unread += "nothing,_bad\n";
+    const auto [behind, same] = applied(project, "address,name,binding\n" + unread + va(names_function(0)) + ",_helper,local\n" + va(names_function(1)) + ",_other,local\n");
+    need(behind.counts.added == 1 && at_line(behind, 5002).reason.find("2 modules") != std::string::npos && named(same, "_other")->binding == SymbolBinding::Local,
+         "Lines that can't be read changed the statics behind them");
 }
 
 TEST_CASE(a_second_name_is_added_only_when_the_row_says_so)
