@@ -73,6 +73,10 @@ class ImageInputSnapshot
         bool unsupported_machine = false;
     };
     RejectedObject rejected_object(std::string_view path, std::string_view member) const;
+    struct UnreadableInput {
+        std::string path, error;
+    };
+    std::vector<UnreadableInput> unreadable_inputs() const;
     bool fully_resident() const noexcept;
     // Call for the same mapping revision, image and folder settings.
     bool folder_comparison_current(const ProjectReadView&, const ImageModeOptions&,
@@ -89,7 +93,8 @@ class ImageInputSnapshot
     const std::string& context_sha256() const noexcept;
 
   private:
-    std::string saved_header() const;
+    // Empty when inputs were unreadable, unless `unreadable` allows them.
+    std::string saved_header(bool unreadable = false) const;
     std::optional<std::pair<std::string, std::shared_ptr<const Object>>> saved_input(std::size_t) const;
     static ImageInputSnapshot restore_saved(const ProjectReadView&, std::string_view,
         const std::vector<std::pair<std::string, std::shared_ptr<const Object>>>&,

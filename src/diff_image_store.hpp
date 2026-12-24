@@ -111,6 +111,8 @@ class ImageResultStore {
     // The optional digest must come from sealing these exact report bytes.
     void finish(const ImageModeReport&, bool retain_inputs = false, const NativeTaskControl* = nullptr,
                 ImageStoreWork* = nullptr, std::string_view sealed_report_sha256 = {});
+    // Create module leaves out what it can't read. A comparison with such an input is saved only after this.
+    void accept_unreadable() noexcept { accept_unreadable_ = true; }
     void remember_label_inputs(const ImageStoredResults&);
     // The background writer and a future label replay read the same immutable input metadata.
     std::shared_ptr<const ImageResultStore> share_label_basis();
@@ -148,7 +150,7 @@ class ImageResultStore {
     std::uintmax_t fragment_bytes_ = 0;
     ImageStoreFragmentWork fragment_work_;
     std::size_t pending_bytes_ = 0;
-    bool pending_over_limit_ = false;
+    bool pending_over_limit_ = false, accept_unreadable_ = false;
     bool relabelled_ = false;
     mutable std::size_t work_ = 0;
 };

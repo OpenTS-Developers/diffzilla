@@ -1499,6 +1499,7 @@ int cli_main(int argc, char** argv)
             }
             const auto compared = diffzilla::diff::collect_create_module(model, image, request);
             if (preview) {
+                store.accept_unreadable();
                 store.finish(compared, true);
                 save_preview_mapping(folder, record);
             } else if (const auto capture = compared.inputs.create_module_capture()) {
@@ -1508,6 +1509,8 @@ int cli_main(int argc, char** argv)
                         diffzilla::diff::image_object_stamp(input.file, input.stamp.path, input.stamp.member) != input.stamp)
                         throw diffzilla::ValidationError(input.path + " changed or moved after the preview. Preview Move symbol owner again.");
             }
+            for (const auto& input : compared.inputs.unreadable_inputs())
+                std::cerr << input.path << " could not be read and is left out: " << input.error << '\n';
             std::vector<std::string> warnings;
             const bool changed = diffzilla::diff::move_symbol_owner(editor, image, compared.inputs, options.at("--object"),
                                                                     options.at("--symbol"), nullptr, &warnings);
@@ -1556,7 +1559,12 @@ int cli_main(int argc, char** argv)
                 request.rebind_retained = true;
             }
             const auto compared = diffzilla::diff::collect_create_module(model, image, request);
-            if (preview) store.finish(compared, true);
+            if (preview) {
+                store.accept_unreadable();
+                store.finish(compared, true);
+            }
+            for (const auto& input : compared.inputs.unreadable_inputs())
+                std::cerr << input.path << " could not be read and is left out: " << input.error << '\n';
             std::vector<std::string> keys;
             if (options.contains("--object")) keys.push_back(options.at("--object"));
             // Apply plans the stored comparison as the preview did; an object changed since is left alone below.

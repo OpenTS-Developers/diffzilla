@@ -1339,7 +1339,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     pending_bytes_ = 0;
     const auto json = report.json_bytes();
     if (std::exchange(pending_over_limit_, false) || json.empty() || json.size() > cache_limit ||
-        report.text.size() > cache_limit || report.writing_pending || report.unreadable ||
+        report.text.size() > cache_limit || report.writing_pending || (report.unreadable && !accept_unreadable_) ||
         std::ranges::any_of(report.inventory, [](const auto& stamp) { return !stamp.valid; })) return;
     detail::task_checkpoint(control);
     for (const auto& [id, object] : pending) {
@@ -1601,7 +1601,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     }
     auto manifest_fields = Json{{"context", pack(context_)}, {"library_paths_sha256",context_.library_paths_digest},
         {"settings_sha256",context_.report_settings_digest}, {"entries", std::move(entries)}, {"inventory", std::move(inventory)},
-        {"objects", std::move(objects)}, {"input_snapshot", retain_inputs ? report.inputs.saved_header() : std::string{}},
+        {"objects", std::move(objects)}, {"input_snapshot", retain_inputs ? report.inputs.saved_header(accept_unreadable_) : std::string{}},
         {"snapshot_inputs", std::move(snapshot_inputs)},
         {"report", std::move(report_metadata)}};
     if (!fragments.empty()) {

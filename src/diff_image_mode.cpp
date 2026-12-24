@@ -1832,9 +1832,16 @@ ImageInputSnapshot ImageInputSnapshot::selected(std::string_view path, std::stri
     }
     return result;
 }
-std::string ImageInputSnapshot::saved_header() const
+std::vector<ImageInputSnapshot::UnreadableInput> ImageInputSnapshot::unreadable_inputs() const
 {
-    if (!data_ || !data_->rejected.empty() || data_->rejected_dropped) return {};
+    std::vector<UnreadableInput> out;
+    if (data_) for (const auto& row : data_->rejected)
+        out.push_back({row.at("path").get<std::string>(), row.at("error").get<std::string>()});
+    return out;
+}
+std::string ImageInputSnapshot::saved_header(bool unreadable) const
+{
+    if (!data_ || data_->rejected_dropped || (!unreadable && !data_->rejected.empty())) return {};
     Json problems=Json::array();for(const auto& problem:data_->path_problems)problems.push_back({problem.file,problem.line,problem.message});
     // Version 4 adds the archives' member lists that library records are matched against (up to
     // archive_names_budget; others are read again when needed) and whether a record selects each member.
@@ -1845,10 +1852,12 @@ std::string ImageInputSnapshot::saved_header() const
             members.push_back({image_store_encode_bytes(names->names[n]),image_store_encode_bytes(names->identities[n])});
         archives[image_store_encode_bytes(path)]=std::move(members);
     }
-    return Json{{"version", 4}, {"context", data_->context}, {"selection", data_->selection},
+    Json header{{"version", 4}, {"context", data_->context}, {"selection", data_->selection},
                 {"path_problems",std::move(problems)}, {"skipped_libraries", data_->skipped_libraries},
                 {"archive_members", std::move(archives)},
-                {"settings", data_->settings_sha256}, {"inputs", data_->inputs.size()}}.dump();
+                {"settings", data_->settings_sha256}, {"inputs", data_->inputs.size()}};
+    if (!data_->rejected.empty()) header["rejected"] = data_->rejected;
+    return header.dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputSnapshot::saved_input(std::size_t index) const
 {
@@ -1895,6 +1904,7 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
     restored->settings_sha256 = info.at("settings").get<std::string>();
     restored->inventory = std::move(inventory); restored->source = source;
     if(info.contains("path_problems"))for(const auto& problem:info.at("path_problems"))restored->path_problems.push_back({problem.at(0).get<std::string>(),problem.at(1).get<std::size_t>(),problem.at(2).get<std::string>()});
+    if(info.contains("rejected"))restored->rejected=info.at("rejected");
     if(info.contains("skipped_libraries"))restored->skipped_libraries=info.at("skipped_libraries");
     std::map<std::size_t, ImageInputSnapshotData::Input> ordered;
     const auto text = [](const Json& value) { return image_store_decode_bytes(value.get<std::string>()); };

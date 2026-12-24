@@ -267,6 +267,37 @@ def changed_object_left_alone(cli, with_file=True):
         run('check', project, '--image', image)
 
 
+def unreadable_input_left_out(cli):
+    """An object that can't be read is left out of the preview and of its apply, and both say so."""
+    with tempfile.TemporaryDirectory(prefix='create-module-unreadable-') as scratch:
+        root = Path(scratch)
+        image = root / 'original.exe'
+        image.write_bytes(image_bytes())
+        objects = root / 'objects'
+        objects.mkdir()
+        good = object_bytes('_value0', image.read_bytes()[0xc00:0xc04])
+        (objects / 'good.obj').write_bytes(good)
+        (objects / 'bad.obj').write_bytes(good[:-20])
+        project = root / 'project'
+
+        def run(*arguments):
+            result = subprocess.run([str(cli), *map(str, arguments)], capture_output=True, encoding='utf-8', timeout=120)
+            assert result.returncode == 0, (arguments, result.returncode, result.stdout[-2500:], result.stderr[-2500:])
+            return result
+
+        run('new', project, '--image', image)
+        names = root / 'names.csv'
+        names.write_text('address,name,size,kind\n0x404000,_value0,4,data\n', encoding='utf-8')
+        run('names-list', project, '--image', image, '--file', names, '--apply')
+        command = ('create-module', project, '--image', image, '--rebuilt-root', objects, '--all')
+        for step in ('--preview', '--apply'):
+            said = run(*command, step).stderr
+            assert said.count('bad.obj could not be read and is left out: ') == 1 and 'good.obj' not in said, (step, said)
+        modules = [p.read_text(encoding='utf-8') for p in project.glob('modules/*.toml')]
+        assert len(modules) == 1 and 'good.obj' in modules[0], modules
+        run('check', project, '--image', image)
+
+
 def apply_refuses_what_the_preview_did_not_see(cli):
     """Apply refuses an object, a project path spelling or settings the last preview did not see, and says which."""
     with tempfile.TemporaryDirectory(prefix='create-module-scope-') as scratch:
@@ -382,6 +413,7 @@ def main():
     proven_relocations(cli)
     changed_object_left_alone(cli)
     changed_object_left_alone(cli, with_file=False)
+    unreadable_input_left_out(cli)
     apply_refuses_what_the_preview_did_not_see(cli)
     print('Create module CLI: preview, oracle, check, paths, no-op, changed mapping, format refusal, pointers left as '
           'numbers, proven relocations, a changed object left alone and refusals of what the preview did not see '
