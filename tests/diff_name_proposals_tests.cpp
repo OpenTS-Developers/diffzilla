@@ -275,6 +275,32 @@ TEST_CASE(located_code_is_ticked_only_when_something_confirms_it) {
     LocateFixture h; h.more = 0; h.prepare(); h.write_object(); h.original.function("twice", "_twice", 0x11c0); h.open();
     need(!h.row(h.compare().name_proposals, "_big").ticked, "A function that is not next to it confirmed it");
 }
+TEST_CASE(helpers_of_the_compiler_confirm_nothing) {
+    // The deleting destructors of two classes, and the array helpers next to them, have the same code in both programs.
+    for (const bool helpers : {true, false}) {
+        LocateFixture f; f.prepare();
+        for (std::uint32_t at = 0x1100; at < 0x1200; at += 4) f.original.put_word(at, 0xcccccccc);
+        const std::array<const char*, 3> names = helpers ? std::array{"??_H@YGXPAXIHP6EX0@Z@Z", "??_I@YGXPAXIHP6EX0@Z@Z", "??_EConflict@@UAEPAXI@Z"}
+                                                         : std::array{"_first", "_second", "_third"};
+        std::vector<std::byte> text;
+        std::vector<RawSymbol> symbols{{"_unknown", 0, 0, external, function_type}, {"_count", 0, 2, external}};
+        std::vector<std::array<std::uint32_t, 3>> relocations;
+        for (unsigned n = 0; n < 3; ++n) {
+            f.place_code(0x1100 + 0x50 * n, 0x21 + n, 8);
+            while (text.size() < 0x50 * n) text.push_back(std::byte{0xcc});
+            const auto one = f.code(0x21 + n, 8);
+            text.insert(text.end(), one.begin(), one.end());
+            relocations.push_back({0x50 * n + 18, 0, rel32});
+            relocations.push_back({0x50 * n + 24, 1, dir32});
+            symbols.push_back({names[n], 0x50 * n, 1, external, function_type});
+        }
+        testing::PdbDiffFixture::write(f.objects / "yours.obj", coff({{".text", text, text_flags, relocations}, {".data", body({5, 0, 0, 0}), data_flags, {}}}, symbols));
+        f.open();
+        const auto plan = f.compare().name_proposals;
+        for (const auto* name : names)
+            need(f.row(plan, name).ticked == !helpers, std::string(name) + (helpers ? " was ticked" : " was not ticked: " + f.row(plan, name).conflict));
+    }
+}
 TEST_CASE(a_disagreement_about_one_address_unticks_every_side) {
     // Two of three functions that are alike put _shared at one address, and the third puts it at another.
     LocateFixture f; f.original.project.symbols.clear();

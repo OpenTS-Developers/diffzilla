@@ -629,9 +629,18 @@ private:
     std::unordered_map<std::string_view, std::size_t> statics_; // How many of your objects have a static with the name.
 };
 
-// Instances of a template for other types often have the same code.
+// The deleting destructors, closures and array helpers of Microsoft's compiler (??_E, ??_G, ??_H and so on), and the
+// functions that Watcom makes for default arguments. They have the same code in every object that needs them, so they say
+// nothing about the functions next to them.
+bool compiler_helper(std::string_view name)
+{
+    return name.starts_with("W?$W") || (name.starts_with("??_") && name.size() > 3 && name[3] >= 'A' && name[3] <= 'Z');
+}
+// Instances of a template for other types often have the same code. So do the deleting destructors of two classes, which
+// Watcom puts into the destructor itself.
 bool template_instance(std::string_view name)
 {
+    if (compiler_helper(name) || name.starts_with("W?$dt")) return true;
     // List<Unit>::Add is ?Add@?$List@VUnit@@@@... for Microsoft, and W?Add$:List$::1n$Unit$$n(...) for Watcom.
     return name.starts_with("W?") ? name.find("$::") != std::string_view::npos : name.starts_with("?") && name.find("?$") != std::string_view::npos;
 }
@@ -693,6 +702,7 @@ public:
                 for (const auto* item : chain) {
                     // An object can have two names at one place.
                     if (item != chain.front() && item->section == item[-1].section && item->begin == item[-1].begin) continue;
+                    if (compiler_helper(item->function ? std::string_view(item->function->name) : std::string_view(item->name))) continue;
                     ++around.functions;
                     if (!item->function) { around.mapped = item->name; continue; }
                     around.plain = around.plain || !template_instance(item->function->name);
