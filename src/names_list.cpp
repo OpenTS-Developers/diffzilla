@@ -6,6 +6,7 @@
 #include "diffzilla/metadata.hpp"
 #include "name_rename_decisions.hpp"
 #include "operations_execution.hpp"
+#include "startup_name.hpp"
 #include "static_users.hpp"
 #include "name_mapping_guard.hpp"
 #include "json.hpp"
@@ -918,8 +919,18 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
             skip(plan.entries[index], "the same address is also on " + others(group, index) + "; "
                                           + (group.size() == 2 ? "neither row is added" : "none of these rows is added"));
     }
+    // Every object can have a static initializer, but only one.
+    const auto own_initializers = [&](std::string_view name, const std::vector<std::size_t>& group) {
+        if (!detail::static_initializer_name(name)) return false;
+        std::set<std::string_view> objects;
+        return std::ranges::all_of(group, [&](std::size_t index) {
+            const auto& entry = plan.entries[index];
+            const auto& stamps = source_rows.at(entry.line)->objects;
+            return entry.binding == SymbolBinding::Local && !stamps.empty() && objects.insert(stamps.front().path).second;
+        });
+    };
     for (const auto& [name, group] : by_name) {
-        if (group.size() < 2) continue;
+        if (group.size() < 2 || own_initializers(name, group)) continue;
         std::unordered_set<std::uint32_t> addresses;
         for (const auto index : group) addresses.insert(rvas[index]);
         if (addresses.size() < 2) continue;
@@ -1008,6 +1019,26 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         if (symbol) if (const auto found = users.find(symbol->id); found != users.end()) modules.insert(found->second.begin(), found->second.end());
         return detail::static_refusal(plan.entries[row].name, modules, mapping.modules, source_rows.at(plan.entries[row].line)->objects);
     };
+    // The symbol of the mapping that stands in the way of a row's name, or null. The static initializers of other objects
+    // don't. Their modules say whose they are.
+    std::unordered_map<std::string_view, std::string_view> object_paths; // Of an allocation.
+    const auto name_user = [&](const NamesListEntry& entry) -> const ProjectSymbol* {
+        const auto found = named.find(entry.name);
+        if (found == named.end() || found->second.empty()) return nullptr;
+        const auto& stamps = source_rows.at(entry.line)->objects;
+        if (entry.binding != SymbolBinding::Local || stamps.empty() || !detail::static_initializer_name(entry.name)) return found->second.front();
+        if (object_paths.empty()) {
+            std::unordered_map<std::string_view, std::string_view> paths;
+            for (const auto& module : mapping.modules) paths.emplace(module.id, module.object_path);
+            for (const auto& c : mapping.contributions) object_paths.emplace(c.id, paths[c.module_id]);
+        }
+        for (const auto* symbol : found->second) {
+            const auto owner = object_paths.find(symbol->contribution_id);
+            if (symbol->binding != SymbolBinding::Local || (owner != object_paths.end() && !owner->second.empty()
+                && detail::same_object_path(owner->second, stamps.front().path))) return symbol;
+        }
+        return nullptr;
+    };
     bool has_replacements = false;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {
         if ((i & 4095) == 0) detail::task_checkpoint(control);
@@ -1072,13 +1103,13 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         }
         if (other && rename_mode != RenameMode::Skip) {
             const auto& source = *source_rows.at(entry.line);
-            const auto used = named.find(entry.name);
+            const auto* used = name_user(entry);
             if (at[rva].size() != 1) {
                 skip(entry, plan.replacement_review ? "Several symbols in the mapping have this address."
                     : "Several original symbols have this address. Open Pair with for the rebuilt symbol and choose its original symbol.");
                 continue;
             }
-            if (used != named.end()) {
+            if (used) {
                 skip(entry, plan.replacement_review ? "The mapping already uses this name for another symbol."
                     : "The mapping already uses this name at another address. Open Pair with for the rebuilt symbol and choose its original symbol.");
                 continue;
@@ -1131,8 +1162,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
             skip(entry, "this address already has a name in the mapping: " + other->name);
             continue;
         }
-        if (const auto found = named.find(entry.name); found != named.end() && !found->second.empty()) {
-            const auto* symbol = found->second.front();
+        if (const auto* symbol = name_user(entry)) {
             entry.symbol = symbol->id;
             skip(entry, symbol->rva ? "the mapping already uses this name at " + hex(base + symbol->rva->value)
                                     : std::string("the mapping already uses this name for a symbol with no address"));

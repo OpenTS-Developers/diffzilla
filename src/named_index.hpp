@@ -37,6 +37,8 @@ class NameOwnership {
 public:
     explicit NameOwnership(const ProjectReadView& model, const NativeTaskControl* control = nullptr);
     bool eligible(std::string_view name) const;
+    // The same for one symbol. Every object can have a static initializer, so the module of another one says nothing.
+    bool eligible(const ProjectSymbol& symbol) const;
     // Some symbol of this name has a module.
     bool owned(std::string_view name) const;
     // Some name is eligible: without one, nothing is compared with no module.

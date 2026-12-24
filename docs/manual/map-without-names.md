@@ -68,7 +68,7 @@ When no new row is ticked, look at the unticked ones. Each is a suggestion to ch
 - **Several places have the same code.** Look at the functions that the row lists for each place. Objects are linked one after another, and the functions of one object usually have the order of your source.
 - **The code here is the most similar.** Your source differs from the original. Change the source until the code is the same, or accept the row and [fix the differences](compare-fixing.md) in the comparison.
 - **Nothing shows that a function starts here.** Check that the function before it ends at that address.
-- **Several objects have a static with the name.** A names list can add a name once, and nothing shows yet whose static it is. Define the function by hand in the mapper, in the module of its object.
+- **Several objects have a static with the name.** A names list can add a name once, and nothing shows yet whose static it is. Define the function by hand in the mapper, in the module of its object. Watcom's static initializers `W?.fn_init$n()v` are an exception: every object can get its own. If such a row isn't ticked, name the function that follows the initializer in the object and compare again.
 
 A function that has no row has no similar code in the original, or your objects don't define it.
 

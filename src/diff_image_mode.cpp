@@ -45,6 +45,8 @@
 #include "diff_numbered_links.hpp"
 #include "mapped_place.hpp"
 #include "named_index.hpp"
+#include "startup_name.hpp"
+#include "startup_places.hpp"
 #include "diff_padding_json.hpp"
 #include "diff_type_evidence_json.hpp"
 #include "project_transaction.hpp"
@@ -278,8 +280,12 @@ struct ImageInputSnapshotData {
         ImageInputDependencies cached_proof;
         // By symbol: static_code_identity() from before the bytes were dropped.
         std::map<std::size_t, std::string> static_code;
+        // Its static initializer, also from before that.
+        std::shared_ptr<const StartupCode> startup;
         void drop_bytes()
         {
+            // Both Watcom versions fill alike, and no other compiler has this name.
+            if (!evicted) startup = startup_code(object, toolchain_profile("watcom10.6"));
             if (!evicted)
                 for (std::size_t n = 0; n < object.symbols().size(); ++n)
                     if (auto code = static_code_identity(object, object.symbols()[n]); !code.empty()) static_code[n] = std::move(code);
@@ -598,6 +604,8 @@ struct PairingInput {
 };
 constexpr std::string_view static_against_external =
     "Your definition with this name is a static, and the mapping's is external, so the name alone does not pair them";
+constexpr std::string_view initializer_without_place =
+    "Every object can have a static initializer, and nothing shows yet which one in the original is this object's";
 constexpr std::string_view external_against_static =
     "Your definition with this name is external, and the mapping's is a static, so the name alone does not pair them";
 struct Pairing {
@@ -739,6 +747,19 @@ class ImagePairing
                 emissions_.emplace(std::pair{std::string_view(emission.unit_id), std::string_view(member->second->name)}, &emission);
         }
     }
+    // Which static initializer of the original is that of an object. `count` is how many of your objects have one.
+    void place_initializers(std::unordered_map<const Object*, std::uint32_t> places, std::size_t count)
+    {
+        initializers_ = std::move(places);
+        initializer_count_ = count;
+    }
+    // The place, or -1, and whether another object can have one too. It is a part of what a kept scan depends on.
+    std::pair<std::int64_t, bool> initializer_place(const Object& object) const
+    {
+        const auto placed = initializers_.find(&object);
+        return {placed == initializers_.end() ? -1 : std::int64_t{placed->second}, initializer_count_ > 1};
+    }
+    bool eligible(const ProjectSymbol& symbol) const { return ownership_.eligible(symbol); }
     bool eligible_name(std::string_view name) const { return ownership_.eligible(name); }
     bool any_eligible_names() const { return ownership_.any_eligible(); }
     bool any_competition_names() const {return ownership_.any_eligible() || !static_names_.empty();}
@@ -760,7 +781,8 @@ class ImagePairing
                 // A unit's decisions apply as before. An object's own key keeps decisions for names no module owns
                 // only, plus the explicitly reviewed cross-module external/static case.
                 if (!input.unit_id.empty() ||
-                    (target != by_id.end() && eligible_name(target->second->name) && !ownership_.owned(symbol.name))
+                    (target != by_id.end() && ownership_.eligible(*target->second)
+                        && (!ownership_.owned(symbol.name) || detail::static_initializer_name(symbol.name)))
                     || (target!=by_id.end() && external && target->second->binding==SymbolBinding::Local
                         && !module_of(target->second->contribution_id).empty()
                         && module_of(target->second->contribution_id)!=input.unit_module)) {
@@ -828,6 +850,22 @@ class ImagePairing
             }
             if (!candidates.empty()) rule = "alias";
         }
+        // Every object can have a static initializer, and all of them have one name.
+        if (!reviewed && !external && detail::static_initializer_name(symbol.name)) {
+            const auto placed = initializers_.find(&object);
+            std::vector<const ProjectSymbol*> own;
+            for (const auto* c : candidates)
+                if (const auto module = module_of(c->contribution_id); !module.empty() && module == input.unit_module) own.push_back(c);
+            if (own.empty() && placed != initializers_.end())
+                for (const auto* c : candidates) if (ownership_.eligible(*c) && c->rva->value == placed->second) own.push_back(c);
+            if (!own.empty()) return Pairing{std::move(own), rule, nullptr};
+            const bool unowned = std::ranges::any_of(candidates, [&](const auto* c) { return ownership_.eligible(*c); });
+            if (unowned && (placed != initializers_.end() || initializer_count_ > 1)) {
+                Pairing none{{}, rule, nullptr};
+                if (placed == initializers_.end()) none.name_refused = initializer_without_place;
+                return none;
+            }
+        }
         // Your static is never the original's external, nor your external the original's static, so a name no
         // module owns pairs only a definition with its binding. A saved pair decides on its own.
         bool external_static_conflict=false;
@@ -885,7 +923,7 @@ class ImagePairing
                         mask.side != DiffMaskSide::Target &&
                         (mask.unit.empty() || !input.unit_id.empty() || [&] {
                             const auto anchor = by_id.find(mask.symbol);
-                            return anchor != by_id.end() && ownership_.eligible(anchor->second->name);
+                            return anchor != by_id.end() && ownership_.eligible(*anchor->second);
                         }())) requested.insert(mask.symbol);
                 }
                 if (key.empty()) break;
@@ -940,6 +978,8 @@ class ImagePairing
     std::unordered_multimap<std::string_view, const ProjectSymbol*> by_name_, aliases_;
     std::unordered_set<std::string_view> static_names_;
     std::shared_ptr<const PairingObjects> objects_;
+    std::unordered_map<const Object*, std::uint32_t> initializers_;
+    std::size_t initializer_count_ = 0;
     std::map<std::pair<std::string_view, std::string_view>, const DiffPair*> manual_pairs_;
     std::map<std::pair<std::string_view, std::string_view>, const FoldEmission*> emissions_;
     std::unordered_map<std::string_view, const FoldGroup*> fold_groups_;
@@ -2529,7 +2569,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (retained_snapshot) retained_snapshot->source = model;
     const auto name_ownership = std::make_shared<const detail::NameOwnership>(model, control);
     const auto& ownership = *name_ownership;
-    const ImagePairing pairings(model, ownership, control);
+    ImagePairing pairings(model, ownership, control);
     const ObjectDecisions object_decisions(model, control);
     setup_part("detail edit pairings");
     std::unordered_map<StableId, ModuleOrigin> module_origins;
@@ -2608,6 +2648,17 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     const auto rejected_count = rejected.size() + captured_inputs->rejected_dropped;
     if (options.detail_definition && (inputs.size() != 1 || rejected_count))
         co_return ImageModeReport{};
+    std::vector<StartupPlace> initializers;
+    if (const auto profile = toolchain_profile(model.toolchain()); profile.names == NameScheme::Watcom) {
+        std::vector<StartupObject> objects;
+        for (const auto& input : inputs) objects.push_back({input.evicted ? input.startup : startup_code(input.object, profile, control), &input.object});
+        const bool complete = options.rebuilt_root && !rejected_count && !captured_inputs->selected_only && captured_inputs->not_compared.empty()
+            && captured_inputs->writing.empty() && std::ranges::none_of(inputs, &Input::names_evicted);
+        initializers = startup_places(model, image, objects, complete, control);
+        std::unordered_map<const Object*, std::uint32_t> places;
+        for (const auto& place : initializers) places.emplace(&inputs[place.object].object, place.rva);
+        pairings.place_initializers(std::move(places), static_cast<std::size_t>(std::ranges::count_if(objects, [](const auto& object) { return object.code != nullptr; })));
+    }
     setup_part("detail edit library members");
     std::shared_ptr<const Listing> listing_owner = options.listing ? options.listing(model, image) : nullptr;
     if (!listing_owner)
@@ -2793,7 +2844,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                       input.path, input.member ? Json(*input.member) : Json(nullptr),
                                       input.identity, input.unit_id, input.unit_module,
                                       input.context_source, input.context_ambiguous, input.context_candidates,
-                                      input.names_evicted, input.evicted}.dump(-1, ' ', false, Json::error_handler_t::replace);
+                                      input.names_evicted, input.evicted, pairings.initializer_place(input.object)}.dump(-1, ' ', false, Json::error_handler_t::replace);
         if (previous_scan && previous_scan->key == scan_key && mapping_source.valid &&
             previous_scan->mapping_source.matches(model)) {
             const auto found = previous_scan->inputs.find(cache_key);
@@ -2842,7 +2893,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 }
                 if (!any_eligible_names) continue;
                 const auto pairing = select_pair(input, symbol);
-                if (!pairing.reviewed && pairing.candidates.size() == 1 && pairings.eligible_name(pairing.candidates.front()->name))
+                if (!pairing.reviewed && pairing.candidates.size() == 1 && pairings.eligible(*pairing.candidates.front()))
                     computed->competing_statics[pairing.candidates.front()->id].push_back(index);
             }
         }
@@ -3820,7 +3871,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     if (candidates.size() == 1) {
                         row["symbol_id"] = candidates.front()->id;
                         paired_ids.insert(candidates.front()->id);
-                        if (ownership.eligible(candidates.front()->name)) {
+                        if (ownership.eligible(*candidates.front())) {
                             row["no_module"] = true;
                             row["ownership"] = {{"finding", "not-owned"}};
                             if (not_owned.insert(candidates.front()->id).second) ++counts["not_owned"];
@@ -3868,7 +3919,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     }
                     ++counts["paired"];
                     // A named symbol whose name no module owns: paired by name and scored, and the mapping is left as it is.
-                    const bool no_module = !pairing.emission && ownership.eligible(target_symbol.name);
+                    const bool no_module = !pairing.emission && ownership.eligible(target_symbol);
                     if (no_module) {
                         row["module_id"] = nullptr;
                         row["no_module"] = true;
@@ -5233,7 +5284,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 unpaired_functions.push_back({static_cast<std::size_t>(input-inputs.data()),symbol,std::move(similar)});
             }
         }
-        if(options.capture_name_proposals)located_names=locate_names(model,image,name_objects,unpaired_functions,control);
+        if(options.capture_name_proposals)located_names=locate_names(model,image,name_objects,unpaired_functions,initializers,control);
     }
     finish_detail("detail COMDAT selection and Locate");
     std::optional<Json> previous_json;
@@ -5514,12 +5565,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         {
             std::unordered_set<std::string_view> ticked;
             for(const auto& proposal:proposals)if(proposal.ticked)ticked.insert(proposal.proposed);
-            std::erase_if(located_names.unproven,[&](const auto& row){return ticked.contains(row.proposed);});
+            std::erase_if(located_names.unproven,[&](const auto& row){return ticked.contains(row.proposed) && !detail::static_initializer_name(row.proposed);});
             // A relocation can lead to the same name at the same address, and then one row is enough.
             std::map<std::pair<std::uint32_t,std::string_view>,NameProposal*> listed;
             for(auto& proposal:proposals)if(proposal.source!=NameProposal::Source::Definition)listed.emplace(std::pair{proposal.rva,std::string_view(proposal.proposed)},&proposal);
             std::erase_if(located_names.unproven,[&](const auto& row){
                 const auto found=listed.find({row.rva,row.proposed});if(found==listed.end())return false;
+                if(detail::static_initializer_name(row.proposed))return true; // Another object has it.
                 for(const auto& object:row.objects)if(std::ranges::find(found->second->objects,object)==found->second->objects.end())found->second->objects.push_back(object);
                 return true;
             });

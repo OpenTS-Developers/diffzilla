@@ -2,6 +2,7 @@
 #include "base_relocations.hpp"
 #include "compiler_fill.hpp"
 #include "same_object_path.hpp"
+#include "startup_name.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "x86_decoder.hpp"
 #include "diffzilla/image.hpp"
@@ -15,6 +16,41 @@
 
 namespace diffzilla::diff
 {
+std::vector<bool> linked_bytes(const Object& object, std::size_t section, std::uint64_t begin, std::size_t size)
+{
+    std::vector<bool> linked(size);
+    const auto& fields = object.sections()[section].relocations;
+    for (const auto n : object.relocations_by_offset(section)) {
+        const auto& field = fields[n];
+        if (field.offset >= begin + size) break;
+        for (std::uint64_t at = field.offset; at < std::uint64_t(field.offset) + std::max<unsigned>(field.width, 4); ++at)
+            if (at >= begin && at < begin + size) linked[static_cast<std::size_t>(at - begin)] = true;
+    }
+    return linked;
+}
+std::size_t code_end(std::span<const std::byte> bytes, std::size_t lead, const std::vector<bool>& linked, const ToolchainProfile& profile,
+                     bool* runs_on)
+{
+    std::vector<bool> fill(bytes.size() + 1);
+    fill[bytes.size()] = true;
+    for (auto n = bytes.size(); n-- > lead && !linked[n];) {
+        fill[n] = detail::fill_byte(bytes[n]) && fill[n + 1];
+        for (const auto* forms : {&profile.function_fill, &profile.library_fill})
+            for (const auto form : forms->forms)
+                fill[n] = fill[n] || (!form.empty() && form.size() <= bytes.size() - n && fill[n + form.size()]
+                    && std::ranges::equal(bytes.subspan(n, form.size()), form, {}, {}, [](char c) { return static_cast<std::byte>(c); }));
+    }
+    const auto decoder = detail::code_decoder();
+    auto at = std::min(lead, bytes.size());
+    while (at < bytes.size() && !fill[at]) {
+        ZydisDecodedInstruction instruction;
+        const bool read = ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, bytes.data() + at, bytes.size() - at, &instruction));
+        if (runs_on) *runs_on = !read || (instruction.meta.category != ZYDIS_CATEGORY_RET && instruction.meta.category != ZYDIS_CATEGORY_UNCOND_BR);
+        at += read ? instruction.length : 1;
+    }
+    return std::min(at, bytes.size());
+}
+
 namespace
 {
 constexpr std::uint16_t absolute_field = 6, relative_field = 20;
@@ -50,44 +86,6 @@ bool static_definition(const Symbol& s)
 {
     return s.storage_class == 3 && !s.section_symbol && !s.name.empty() && s.location == Location::Defined && s.section;
 }
-// Which bytes of a symbol the link fills in.
-std::vector<bool> linked_bytes(const Object& object, std::size_t section, std::uint64_t begin, std::size_t size)
-{
-    std::vector<bool> linked(size);
-    const auto& fields = object.sections()[section].relocations;
-    for (const auto n : object.relocations_by_offset(section)) {
-        const auto& field = fields[n];
-        if (field.offset >= begin + size) break;
-        for (std::uint64_t at = field.offset; at < std::uint64_t(field.offset) + std::max<unsigned>(field.width, 4); ++at)
-            if (at >= begin && at < begin + size) linked[static_cast<std::size_t>(at - begin)] = true;
-    }
-    return linked;
-}
-// Where the fill after a function starts: at the end of its last instruction, never inside one. `runs_on` says whether
-// that instruction leads into the fill and to the function behind it.
-std::size_t code_end(std::span<const std::byte> bytes, std::size_t lead, const std::vector<bool>& linked, const ToolchainProfile& profile,
-                     bool* runs_on = nullptr)
-{
-    std::vector<bool> fill(bytes.size() + 1);
-    fill[bytes.size()] = true;
-    for (auto n = bytes.size(); n-- > lead && !linked[n];) {
-        fill[n] = detail::fill_byte(bytes[n]) && fill[n + 1];
-        for (const auto* forms : {&profile.function_fill, &profile.library_fill})
-            for (const auto form : forms->forms)
-                fill[n] = fill[n] || (!form.empty() && form.size() <= bytes.size() - n && fill[n + form.size()]
-                    && std::ranges::equal(bytes.subspan(n, form.size()), form, {}, {}, [](char c) { return static_cast<std::byte>(c); }));
-    }
-    const auto decoder = detail::code_decoder();
-    auto at = std::min(lead, bytes.size());
-    while (at < bytes.size() && !fill[at]) {
-        ZydisDecodedInstruction instruction;
-        const bool read = ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, bytes.data() + at, bytes.size() - at, &instruction));
-        if (runs_on) *runs_on = !read || (instruction.meta.category != ZYDIS_CATEGORY_RET && instruction.meta.category != ZYDIS_CATEGORY_UNCOND_BR);
-        at += read ? instruction.length : 1;
-    }
-    return std::min(at, bytes.size());
-}
-
 // All of the original's code, to look for bytes in and to see what leads to an address.
 class OriginalCode
 {
@@ -831,7 +829,7 @@ private:
 } // namespace
 
 LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, std::span<const NameObject> objects,
-                          std::span<const UnpairedFunction> unpaired, const NativeTaskControl* control)
+                          std::span<const UnpairedFunction> unpaired, std::span<const StartupPlace> initializers, const NativeTaskControl* control)
 {
     LocatedNames out;
     if (unpaired.empty()) return out;
@@ -846,6 +844,26 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
         const auto& symbol = object.symbols()[item.symbol];
         // Each build numbers these names again.
         if (!symbol.section || numbered_compiler_name(symbol.name)) continue;
+        if (const auto place = std::ranges::find_if(initializers, [&](const auto& p) { return p.object == item.object && p.symbol == item.symbol; }); place != initializers.end()) {
+            NameProposal row;
+            row.source = NameProposal::Source::Code;
+            row.rva = place->rva;
+            row.proposed = symbol.name;
+            row.kind = SymbolKind::Function;
+            row.binding = SymbolBinding::Local;
+            row.objects.push_back(objects[item.object].stamp);
+            out.keys.emplace_back(static_cast<std::size_t>(&item - unpaired.data()), std::to_string(row.rva) + ":" + row.proposed);
+            if (place->proven) {
+                row.evidence.push_back({symbol.name, place->shown, image.image_base() + std::uint64_t(row.rva), 0});
+                out.proven.push_back({std::move(row)});
+            } else {
+                row.ticked = false;
+                row.action = NameProposal::Action::Conflict;
+                row.conflict = place->shown + " Tick it if it is the initializer of this object.";
+                out.unproven.push_back(std::move(row));
+            }
+            continue;
+        }
         Function function{item.object, item.symbol, &item, symbol.name, symbol.storage_class == 3, 0, 0, {}, {}};
         const auto yours = read_rebuilt_symbol(object, item.symbol, control);
         auto linked = linked_bytes(object, *symbol.section, yours.address, yours.bytes.size());
@@ -904,7 +922,8 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
         for (const auto* f : group) if (valid(*f)) entries.insert(f->places.front().entry);
         if (!any_static && entries.size() < 2) continue;
         for (auto* f : group)
-            if (valid(*f)) f->problem = std::to_string(group.size()) + " objects define " + f->name + (any_static ? ", and it is a static in at least one of them. The mapping can have only one symbol with this name from a names list."
+            if (valid(*f)) f->problem = std::to_string(group.size()) + " objects define " + f->name + (any_static && detail::static_initializer_name(f->name) ? ", each its own. Nothing shows yet which one is here. The function behind it in its object can show it, once the mapping has its name."
+                    : any_static ? ", and it is a static in at least one of them. The mapping can have only one symbol with this name from a names list."
                 : ", and their code is at different addresses.");
     }
     for (auto& [entry, group] : at) {
@@ -1243,9 +1262,11 @@ void settle_definitions(const ProjectReadView& model, std::vector<NameProposal>&
         const auto found = known.find(row.proposed);
         if (found == known.end()) continue;
         const auto& definitions = found->second;
-        if (row.ticked && addresses[row.proposed].size() > 1)
+        // startup_places() has found out which object each of them belongs to.
+        const bool initializer = row.source == NameProposal::Source::Code && row.binding == SymbolBinding::Local && detail::static_initializer_name(row.proposed);
+        if (row.ticked && !initializer && addresses[row.proposed].size() > 1)
             conflict(row, "Your objects give " + row.proposed + " " + std::to_string(addresses[row.proposed].size()) + " addresses in the original. Tick one of them.");
-        if (row.source != NameProposal::Source::Definition && row.binding == SymbolBinding::Local && row.ticked) {
+        if (row.source != NameProposal::Source::Definition && row.binding == SymbolBinding::Local && row.ticked && !initializer) {
             if (definitions.local.size() > 1)
                 conflict(row, std::to_string(definitions.local.size()) + " of your objects have a static " + row.proposed + ". Only one symbol with this name can come from a names list, so tick it only for the one that you need.");
             else if (!definitions.external.empty() || definitions.used_as_external)

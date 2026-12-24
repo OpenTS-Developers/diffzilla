@@ -23,7 +23,7 @@ In a CSV list that you make from the linker map of your own build, set `binding`
 
 - **Addresses.** The map gives a section and an offset, such as `0001:00000030`. The list needs the virtual address: add the offset to the address where that section starts in the original. If the first section starts at `0x401000`, `0001:00000030` is `0x401030`.
 - **A static beside another name.** A second name in a list is always external, and an address with a static can't get one. So a list can add only one name there: put in the one that your objects use most. If they use the other too, add it with an [edit request](map-code-and-data.md#give-an-address-a-second-linkage-name), with `binding = "local"` for a static.
-- **Static initializers.** Every module has its own `W?.fn_init$n()v`. A list can't have one name at two addresses, so add only the one you are working on.
+- **Static initializers.** Every object with one has its own `W?.fn_init$n()v`. A list that you make by hand can't say which object each belongs to, so leave them out. Name the other functions first, and the [name proposals](map-without-names.md) then add each initializer for its own object.
 - **Sizes.** Neither a map nor the debug information has sizes. For functions, see [Make a function match](#make-a-function-match). Variables get theirs from the `size` column, or from your objects with the [name proposals](#make-a-function-match).
 
 A name has to be the one in your object. Watcom puts an underscore behind the name of a C function (`update_`) and in front of the name of a C variable (`_factor`). It writes a C++ name as `W?update$n(i)v`.

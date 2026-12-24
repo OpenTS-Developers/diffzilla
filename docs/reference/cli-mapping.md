@@ -117,6 +117,8 @@ A row with `binding` for a symbol in the mapping changes its binding only when n
 
 A symbol is added as a static, or becomes one, only when the relocations that lead to its address are all in one module. In a file of name proposals, that module has to have the object that defines the static. Otherwise only that row is skipped. Until the static has a module of its own, [Export](../manual/project-exporting.md) writes it as an undefined external symbol. **Create module** gives it its module.
 
+In a project with a Watcom compiler, several symbols can have the name `W?.fn_init$n()v`, because every object with static objects to construct has a function of that name. A file of name proposals can add one for each object. Every such row needs `binding` with `local` and an `object`, and one object can have only one. In any other list, that name can be there once, like every other name.
+
 A second name gets the allocation, kind, size and lead of the first. It is skipped when either name is a static, when the first name is not added, or in a COMDAT allocation, which has one external symbol.
 
 A symbol with no name, with a name that is not printable text, or in no section of the executable is skipped with its reason. Module names, source paths, types and line numbers are not imported.

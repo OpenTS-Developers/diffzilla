@@ -1237,7 +1237,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
     const auto* symbol = find(model, model.symbols(), symbol_id);
     if (!symbol) throw MissingMappedSymbol("No mapped symbol has this stable ID");
     if (!symbol->contribution_id.empty()) throw ValidationError("A module owns this symbol; compare it through its module");
-    if (match_by_name && !index.ownership().eligible(symbol->name))
+    if (match_by_name && !index.ownership().eligible(*symbol))
         throw ValidationError("A module owns a symbol of this name; compare it through its module");
     if (!symbol->rva) throw MissingMappedSymbol("This symbol has no address in the original");
     // A function's jump tables, if it has a lead, come before its entry.
@@ -1632,7 +1632,7 @@ std::optional<StableId> ownerless_selection(const ProjectReadView& model, std::s
     std::optional<detail::NameOwnership> built;
     const auto& ownership = names ? *names : built.emplace(model, control);
     if (const auto* symbol = find(model, model.symbols(), selector))
-        return symbol->rva && ownership.eligible(symbol->name) ? std::optional<StableId>(symbol->id) : std::nullopt;
+        return symbol->rva && ownership.eligible(*symbol) ? std::optional<StableId>(symbol->id) : std::nullopt;
     if (!ownership.eligible(selector)) return std::nullopt;
     const ProjectSymbol* found = nullptr;
     for (const auto& symbol : model.symbols()) {

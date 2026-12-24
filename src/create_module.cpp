@@ -17,6 +17,7 @@
 #include "sha256.hpp"
 #include "name_mapping_guard.hpp"
 #include "named_index.hpp"
+#include "startup_name.hpp"
 #include "diff_numbered_links.hpp"
 #include "diffzilla/diff_literals.hpp"
 #include <algorithm>
@@ -1916,7 +1917,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             const auto at=symbols.find(s.symbol);
             if(at==symbols.end()) refuse(input,s.object_name,"has lost its original symbol","Compare this object again");
             const auto& original=*at->second;
-            if(count_name(original.name)!=1 && s.pair.empty()) {leave("name-not-unique");continue;}
+            if(count_name(original.name)!=1 && s.pair.empty() && !detail::static_initializer_name(original.name)) {leave("name-not-unique");continue;}
             if(!original.contribution_id.empty()) {
                 const auto owner=owners.at(original.contribution_id);
                 if(owner->module_id!=object.module.id) {

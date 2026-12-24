@@ -380,6 +380,188 @@ TEST_CASE(a_static_that_the_names_list_skips_is_not_ticked) {
         need(names.counts.added == (modules == 1 ? 1u : 0u), "The names list decides otherwise: " + names_list_report(names));
     }
 }
+// The original has the static initializers of three objects at 0x1100, 0x1110 and 0x1120. Their code is the same: they give the
+// address of a variable of their object to _build. Each is in front of a function that only its object has. The startup
+// code finds them in a list at 0x31c0.
+struct InitializerFixture : Fixture {
+    static constexpr const char* name = "W?.fn_init$n()v";
+    static constexpr const char* letters = "abc";
+    std::uint32_t variable = 0x3100; // Of the object a. The others follow.
+    InitializerFixture()
+    {
+        options.locate = true;
+        auto& p = original.project;
+        p.symbols.clear();
+        p.toolchain = "watcom10.6";
+        p.schema_version = 3;
+        p.required_features["toolchain"] = 2;
+        original.function("build", "_build", 0x1010);
+        for (std::uint32_t at = 0x1100; at < 0x1200; at += 4) original.put_word(at, 0x90909090);
+        for (unsigned n = 0; n < 3; ++n) {
+            const auto at = 0x1100 + 0x10 * n;
+            original.put(at, {0xb8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x31, 0xc0, 0xc3, 0x90});
+            original.put_word(at + 1, original.base() + 0x3100 + 0x10 * n);
+            original.put_word(at + 6, 0x1010 - (at + 10));
+            original.put(0x31c0 + 6 * n, {0, 0x40});
+            original.put_word(0x31c2 + 6 * n, original.base() + at);
+        }
+        // The base relocations of the list and of the code.
+        std::vector<std::byte> table;
+        const auto block = [&](std::uint32_t page, std::initializer_list<unsigned> fields) {
+            const auto at = table.size();
+            table.resize(at + 8 + 2 * fields.size());
+            testing::put32(table, at, page);
+            testing::put32(table, at + 4, static_cast<std::uint32_t>(table.size() - at));
+            auto entry = at + 8;
+            for (const auto field : fields) { testing::put16(table, entry, static_cast<std::uint16_t>(field ? 0x3000 | field : 0)); entry += 2; }
+        };
+        block(0x1000, {0x101, 0x111, 0x121, 0});
+        block(0x3000, {0x1c2, 0x1c8, 0x1ce, 0});
+        std::ranges::copy(table, original.bytes.begin() + testing::synthetic_at(0x2100));
+        testing::put32(original.bytes, testing::SyntheticPe::directories + 5 * 8, 0x2100);
+        testing::put32(original.bytes, testing::SyntheticPe::directories + 5 * 8 + 4, static_cast<std::uint32_t>(table.size()));
+    }
+    // `gap` more bytes are between the initializer and the function behind it. Without `listed`, no list has the initializer.
+    void object(unsigned n, unsigned gap = 0, bool listed = true, std::uint8_t binding = static_symbol)
+    {
+        auto text = body({0xb8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0, 0x90, 0x90});
+        text.resize(text.size() + gap, std::byte{0x90});
+        const auto behind = static_cast<std::uint32_t>(text.size());
+        for (const auto byte : {0x31, 0xc0, 0xc3}) text.push_back(static_cast<std::byte>(byte));
+        const std::string own(1, letters[n]);
+        testing::PdbDiffFixture::write(objects / (own + ".obj"), coff({{".text", text, text_flags, {{1, 0, dir32}, {6, 1, rel32}}}, {".data", body({0, 0, 0, 0}), data_flags, {}},
+            {listed ? "XI" : "other", body({0, 0x40, 0, 0, 0, 0}), data_flags, {{2, 2, dir32}}}},
+            {{"_own_" + own, 0, 2, external}, {"_build", 0, 0, external, function_type}, {name, 0, 1, binding, function_type},
+             {"_behind_" + own, behind, 1, external, function_type}}));
+    }
+    void behind(unsigned n) { const std::string own(1, letters[n]); original.function(("behind" + own).c_str(), ("_behind_" + own).c_str(), 0x110c + 0x10 * n); }
+    static const d::NameProposal* at(const d::NameProposalPlan& plan, std::uint32_t rva)
+    {
+        const auto found = std::ranges::find_if(plan.rows, [&](const auto& row) { return row.rva == rva && row.proposed == name; });
+        return found == plan.rows.end() ? nullptr : &*found;
+    }
+    nlohmann::json row(const d::ImageModeReport& report, char object)
+    {
+        const auto json = nlohmann::json::parse(report.json);
+        for (const auto& row : json.at("symbols"))
+            if (row.at("name") == name && row.at("input") == std::string(1, object) + ".obj") return row;
+        throw std::runtime_error("The report has no initializer of the object");
+    }
+    // The mapping has no name for the variable of the object, which is the only difference.
+    static bool own(const nlohmann::json& row) { return row.at("difference_summary") == "1 difference: 1 name"; }
+    void apply(const d::ImageModeReport& report)
+    {
+        const auto list = plan_names_list(editor->draft(), image, parse_names_list(d::name_proposals_csv(report.name_proposals, image)));
+        need(apply_names_list(*editor, list, "Use a names list"), "The names list changed nothing: " + names_list_report(list));
+    }
+};
+TEST_CASE(every_object_gets_its_own_static_initializer)
+{
+    InitializerFixture f;
+    for (unsigned n = 0; n < 3; ++n) f.object(n);
+    f.behind(0); f.behind(1);
+    f.open();
+    const auto first = f.compare();
+    for (const auto rva : {0x1100u, 0x1110u}) {
+        const auto* row = f.at(first.name_proposals, rva);
+        need(row && row->ticked && row->binding == SymbolBinding::Local && row->objects.size() == 1
+            && row->objects.front().path.ends_with(rva == 0x1100 ? "a.obj" : "b.obj"), "An initializer has no name of its own: " + d::name_proposals_json(first.name_proposals).dump());
+        need(row->evidence.front().instruction.find("which only this object has, is as far behind it as in the object") != std::string::npos, "The reason is missing");
+    }
+    // Nothing shows whose the third is: the mapping lacks the function behind it.
+    const auto* open = f.at(first.name_proposals, 0x1120);
+    need(!open || !open->ticked, "An initializer that nothing tells from the others is ticked");
+    f.apply(first);
+    need(std::ranges::count(f.editor->draft().symbols, std::string(f.name), &ProjectSymbol::name) == 2, "The mapping does not have both");
+    need(check_project(f.editor->draft(), {}, &f.image).empty(), "Two initializers are a problem in the mapping");
+
+    const auto second = f.compare();
+    for (const char object : {'a', 'b'}) {
+        const auto row = f.row(second, object);
+        const auto symbol = std::ranges::find_if(f.editor->draft().symbols, [&](const auto& s) { return s.name == f.name && s.rva == Rva{object == 'a' ? 0x1100u : 0x1110u}; });
+        need(InitializerFixture::own(row) && row.at("symbol_id") == symbol->id, "An object is not compared with its own initializer: " + row.dump());
+    }
+    need(f.row(second, 'c').at("state") == "unpaired", "An object is compared with the initializer of another one: " + f.row(second, 'c').dump());
+
+    // The mapping gets the last name later.
+    f.editor->apply("Add _behind_c", [](Project& p) { p.symbols.push_back({"behindc", "_behind_c", {}, {}, Rva{0x112c}, SymbolBinding::External, SymbolKind::Function}); });
+    const auto third = f.compare();
+    need(f.at(third.name_proposals, 0x1120) && f.at(third.name_proposals, 0x1120)->ticked, "The mapping can't have a third initializer: " + d::name_proposals_json(third.name_proposals).dump());
+    f.apply(third);
+    need(InitializerFixture::own(f.row(f.compare(), 'c')), "The third initializer is not compared");
+}
+TEST_CASE(an_initializer_without_a_module_is_compared_after_another_one_got_its_module)
+{
+    InitializerFixture f;
+    for (unsigned n = 0; n < 3; ++n) { f.object(n); f.behind(n); }
+    f.open();
+    f.apply(f.compare());
+    auto p = f.editor->draft();
+    const auto owned = std::ranges::find_if(p.symbols, [&](const auto& s) { return s.name == f.name && s.rva == Rva{0x1100}; });
+    p.modules = {{"a", "A", "a.obj", "modules/a.toml"}};
+    p.contributions = {{"ca", "a", p.sections.front().id, Rva{0x1100}, 12, SectionKind::Code, 1}};
+    owned->contribution_id = "ca";
+    derive_format_state(p);
+    fs::remove_all(f.root); save_project_new(p, f.root); f.editor = std::make_unique<ProjectEditor>(load_project_snapshot(f.root));
+    const auto report = f.compare();
+    need(f.row(report, 'a').at("module_id") == "a", "The initializer lost its module: " + f.row(report, 'a').dump());
+    for (const char object : {'a', 'b', 'c'}) need(InitializerFixture::own(f.row(report, object)), "An initializer is not compared: " + f.row(report, object).dump());
+}
+TEST_CASE(a_static_initializer_needs_evidence_of_its_place)
+{
+    const auto row = [](auto&& change, unsigned gap = 0, bool listed = true, std::uint8_t binding = static_symbol) {
+        InitializerFixture f;
+        f.object(0, gap, listed, binding); f.object(1); f.behind(0); f.behind(1);
+        change(f);
+        f.open();
+        const auto plan = f.compare().name_proposals;
+        const auto* found = f.at(plan, 0x1100);
+        return found ? std::optional(*found) : std::nullopt;
+    };
+    const auto usual = [](auto&) {};
+    need(row(usual)->ticked, "The initializer is not ticked");
+    const auto away = row(usual, 4);
+    need(away && !away->ticked && away->selectable && away->conflict.find("directly in front of _behind_a at 0x40110c, as in the object. The code is the same, but the distance is not.") != std::string::npos,
+         "Another distance is no reason: " + (away ? away->conflict : std::string("no row")));
+    const auto changed = row([](auto& f) { f.original.put(0x1105, {0xe8}); });
+    need(changed && !changed->ticked && changed->conflict.find("The code is not the same.") != std::string::npos, "Changed code is no reason");
+    const auto other = row([](auto& f) { f.original.data("own", "_own_a", 0x3180, 4); });
+    need(other && !other->ticked, "A variable that the mapping has elsewhere is no reason");
+    const auto confirmed = row([](auto& f) { f.original.data("own", "_own_a", 0x3100, 4); });
+    need(confirmed && confirmed->ticked, "The object's own variable is a reason against it");
+    const auto unlisted = row(usual, 0, false);
+    need(!unlisted || !unlisted->ticked, "A function that no startup list of the object has is ticked");
+    const auto unused = row([](auto& f) { f.original.put(0x31c6, {1}); });
+    need(!unused || !unused->ticked, "Two records are a list");
+    const auto microsoft = row([](auto& f) { f.original.project.toolchain = "msvc6"; f.original.project.required_features["toolchain"] = 1; });
+    need(!microsoft || !microsoft->ticked, "Another compiler has Watcom's initializers");
+}
+TEST_CASE(a_names_list_has_one_static_initializer_for_an_object)
+{
+    InitializerFixture f; f.object(0); f.object(1); f.open();
+    const auto counts = [&](std::string_view rows) {
+        const std::string header = "address,name,kind,binding,objects\n";
+        return plan_names_list(f.editor->draft(), f.image, parse_names_list(header + std::string(rows))).counts.added;
+    };
+    const auto row = [&](std::string_view address, std::string_view name, std::string_view binding, const char* object) {
+        std::string objects;
+        if (object) {
+            const auto path = f.objects / object;
+            const auto text = nlohmann::json::array({{{"path", path.generic_string()}, {"size", std::to_string(fs::file_size(path))},
+                {"time", std::to_string(fs::last_write_time(path).time_since_epoch().count())}}}).dump();
+            for (const char c : text) objects += c == '"' ? std::string("\"\"") : std::string(1, c);
+            objects = '"' + objects + '"';
+        }
+        return std::string(address) + ',' + std::string(name) + ",function," + std::string(binding) + ',' + objects + '\n';
+    };
+    const auto a = row("0x401100", f.name, "local", "a.obj");
+    need(counts(a) == 1, "One initializer is not accepted");
+    need(counts(a + row("0x401110", f.name, "local", "b.obj")) == 2, "Two objects can't have one each");
+    need(counts(a + row("0x401110", f.name, "local", "a.obj")) == 0, "One object has two");
+    need(counts(a + row("0x401110", f.name, "external", "b.obj")) == 0, "One of them is external");
+    need(counts(a + row("0x401110", f.name, "local", nullptr)) == 0, "A row without an object is accepted");
+    need(counts(row("0x401100", "_count", "local", "a.obj") + row("0x401110", "_count", "local", "b.obj")) == 0, "Another static is accepted twice");
+}
 TEST_CASE(a_disagreement_about_one_address_unticks_every_side) {
     // Two of three functions that are alike put _shared at one address, and the third puts it at another.
     LocateFixture f; f.original.project.symbols.clear();

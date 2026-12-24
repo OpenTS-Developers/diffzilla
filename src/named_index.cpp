@@ -1,6 +1,7 @@
 #include "named_index.hpp"
 #include "code_analysis.hpp"
 #include "sha256.hpp"
+#include "startup_name.hpp"
 #include "text_format.hpp"
 
 #include <algorithm>
@@ -92,12 +93,19 @@ NameOwnership::NameOwnership(const ProjectReadView& model, const NativeTaskContr
         if (!symbol.contribution_id.empty()) flags |= with_module;
     }
     eligible_ = static_cast<std::size_t>(std::ranges::count(names_, at_address, [](const auto& entry) { return entry.second; }));
+    if (!eligible_) eligible_ = std::ranges::any_of(model_.symbols(), [&](const auto& symbol) { return eligible(symbol); });
 }
 
 bool NameOwnership::eligible(std::string_view name) const
 {
     const auto found = names_.find(name);
     return found != names_.end() && found->second == at_address;
+}
+
+bool NameOwnership::eligible(const ProjectSymbol& symbol) const
+{
+    if (symbol.binding == SymbolBinding::Local && static_initializer_name(symbol.name)) return symbol.rva && symbol.contribution_id.empty();
+    return eligible(std::string_view(symbol.name));
 }
 
 bool NameOwnership::owned(std::string_view name) const

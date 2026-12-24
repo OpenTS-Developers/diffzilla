@@ -762,7 +762,7 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
         outcome.no_module = range.first != range.second;
         for (auto found = range.first; found != range.second; ++found) {
             const auto* symbol = found->second;
-            outcome.no_module = outcome.no_module && name_ownership.eligible(symbol->name);
+            outcome.no_module = outcome.no_module && name_ownership.eligible(*symbol);
             if (!fits(symbol->name)) continue;
             if (outcome.symbol_id.empty() || symbol->name == node.name) {
                 outcome.symbol_id = symbol->id;

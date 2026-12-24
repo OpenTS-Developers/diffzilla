@@ -1,6 +1,7 @@
 #include "diff_name_proposals_json.hpp"
 #include "name_rename_decisions.hpp"
 #include "name_mapping_guard.hpp"
+#include "startup_name.hpp"
 #include "static_users.hpp"
 #include "diff_name_proposals.hpp"
 #include "text_format.hpp"
@@ -344,7 +345,11 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
                 }
             }
         }
-        if (const auto used = named.find(row.proposed); used != named.end()) {
+        const auto used = named.find(row.proposed);
+        // Every object can have a static initializer.
+        const bool another = row.binding == SymbolBinding::Local && diffzilla::detail::static_initializer_name(row.proposed)
+            && used != named.end() && std::ranges::all_of(used->second, [](const auto* symbol) { return symbol->binding == SymbolBinding::Local; });
+        if (used != named.end() && !another) {
             row.action = NameProposal::Action::Conflict; row.ticked = false; row.selectable = false;
             row.conflict = "The mapping already uses "+context(row)+" at another address. Open Pair with for the rebuilt symbol and choose its original symbol.";
         } else if (second) {
