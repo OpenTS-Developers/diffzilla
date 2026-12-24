@@ -35,6 +35,7 @@ Numbered steps, then what you see.
 - **Headings say what is under them.** Guide H2s are imperative tasks or the name of a tab, dialog or panel that the reader scans for. No bare-noun H2s such as "Data statistics".
 - **Screen words only.** Use the labels on screen. Report fields, JSON names, internal state names and option flags go in the reference. The only exception is the closing command-line section.
 - **No command blocks inside steps.** Command-line equivalents go in the closing section. Every option belongs to one reference page.
+- **Tasks without a window.** Where the window has no step for a task, the steps give the command, because the closing section would otherwise be the whole guide. The start of the page says so. [Naming an original without names](../manual/map-without-names.md) is such a page.
 - **Link instead of repeating.** If a rule is explained elsewhere, link to it. Do not repeat the index as a list of guides.
 - **Say once what does not change.** One sentence per page is enough for "this changes no mapping data".
 

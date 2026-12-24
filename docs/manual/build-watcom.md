@@ -19,6 +19,8 @@ The compiler tells diffzilla how to read the original. Names then follow Watcom'
 2. If the original was linked with debug information, choose the original itself. It has the names of its functions and variables. See [Use the names in a Watcom executable](map-importing.md#use-the-names-in-a-watcom-executable).
 3. Otherwise choose a CSV names list, or define the first function by hand in the mapper. If you have source for much of the program and no names, let your objects [name the original](map-without-names.md).
 
+In a CSV list that you make from the linker map of your own build, set `binding` to `local` for each static, and put the first name in `second_name_of` for each further name at an address. A map that was linked with `option statics` has an `s` behind the address of each static. Without `binding`, a static of your object doesn't pair with the name in the mapping. Without `second_name_of`, the second name isn't added, and calls that use it differ, such as `operator delete[]` beside `operator delete` or `_nfree_` beside `free_`. See the [names list columns](../reference/cli-mapping.md#file-format).
+
 A name has to be the one in your object. Watcom puts an underscore behind the name of a C function (`update_`) and in front of the name of a C variable (`_factor`). It writes a C++ name as `W?update$n(i)v`.
 
 Leave strings and other constants without a name when your object has none for them. Watcom gives them no name, and diffzilla matches them [by their contents](../reference/comparison-evidence.md). An operand that uses a named string differs, and the row gives the name. Before you export a module, [give it its strings](#give-a-module-its-strings).

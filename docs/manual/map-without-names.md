@@ -4,6 +4,8 @@ When the original has no debug information and you have no names list, your own 
 
 Before you start: build as much of your source as you can, with the compiler and options of the original. A function has to have the same code in both to be found, so a program that is close to finished gives the most names.
 
+The window can do this for one object at a time. For a whole program, use the commands on this page. Save and close the project in the window first.
+
 ![A comparison writes names from your objects to a list. Importing the list adds them to the mapping, and Create module gives them modules and relocations. Then compare again, until no new row is ticked.](../images/map-without-names.svg)
 
 ## Create the project
@@ -20,25 +22,41 @@ In the window, **File > New project…** does the first and third step. The comp
 ## Add the first names
 
 1. Run `diffzilla diff PROJECT --image EXE --mode image --rebuilt-root OBJECTS --locate --name-proposals names.csv`. In a large program this takes some minutes.
-2. Look through `names.csv`. Rows with 1 in the `ticked` column are proven. The others have the reason in the `reason` column.
+2. Look through `names.csv`. Rows with 1 in the `ticked` column are used. The others have the reason in the `reason` column. Leave them unticked until the rounds end.
 3. Run `diffzilla names-list PROJECT --image EXE --file names.csv --preview` to see what it would add.
 4. Run it again with `--apply` in place of `--preview`.
 
-A function is ticked when its code is in one place in the original, no other name fits there, and what it refers to agrees with the mapping. Short functions often have the same code as others, and get their names in a later round, from the functions that call them. All rules are in the [reference](../reference/diff-command.md#names-from-your-objects).
+`diff` exits with 3 in each round, because the program doesn't match completely yet. The file is written all the same.
+
+A function is ticked when its code is in one place in the original, nothing speaks against that place, and something confirms it: the functions next to it, everything it refers to, or a large amount of code. Short functions often have the same code as others, and get their names in a later round, from the functions around them and those that call them. All rules are in the [reference](../reference/diff-command.md#names-from-your-objects).
 
 ## Find more names
 
-1. Run `diffzilla create-module PROJECT --image EXE --rebuilt-root OBJECTS --all --preview`, then the same with `--apply`.
-2. Run `diffzilla scan PROJECT --image EXE --rva START --end END` over all the code, with the RVAs where the code sections start and end. It finds the relocations that no object explains.
+1. Run `diffzilla create-module PROJECT --image EXE --rebuilt-root OBJECTS --all --preview > modules.json`, then the same with `--apply` in place of `--preview` and no file.
+2. Run `diffzilla scan PROJECT --image EXE --all`. It finds the relocations that no object explains.
 3. Repeat [Add the first names](#add-the-first-names) with a new file name.
 4. Stop when no new row is ticked.
 
-Each command saves the project as one change. If a round adds something you don't want, `diffzilla undo` takes it back.
+The preview of a whole program is very long. Search the file for `"counts"` to see how many modules, symbols and relocations it adds, and for the name of an object to see its `note` or `reason`. Everything in it comes from names that you have already accepted, so you can also apply it without reading it.
+
+Between the rounds, `diffzilla check` reports thousands of errors in a large program. Most are `relocation-without-target`: a scan finds an address in the code before anything there has a name. Each round lowers the number, and only modules with such relocations can't be exported.
+
+Each command saves the project as one change and prints its ID. If a round adds something you don't want, run `diffzilla undo PROJECT --change CHANGE_ID`, with the last change first.
+
+## Use objects of another version
+
+You can start from the objects of a related program, such as an earlier version or a sister game built from the same source. Functions that didn't change get their names, usually fewer than with objects of the program itself.
+
+Such objects also have functions that the original doesn't have, and some of them look like others in it. For this reason a function is ticked only when something confirms it. Two things need your own check:
+
+- A function that has another name or other parameters in the original gets the name from your objects, because nothing in the original shows its real name.
+- A function that nothing confirms stays in the list. Compare what it calls before you accept it.
 
 ## Decide what is left
 
-An unticked row is a suggestion to check by eye. To accept one, compare the function with the original at that address and change its `ticked` column to 1 before you import the file. A row with 0 in the `selectable` column can't be accepted.
+When no new row is ticked, look at the unticked ones. Each is a suggestion to check by eye. To accept one, compare the function with the original at that address and change its `ticked` column to 1 before you import the file. A row with 0 in the `selectable` column can't be accepted.
 
+- **Nothing confirms that it is this function.** The row says what is missing. Look at the function that it calls there, or at the functions around the place.
 - **Several places have the same code.** Look at the functions around each place. Objects are linked one after another, and the functions of one object usually have the order of your source.
 - **The code here is the most similar.** Your source differs from the original. Change the source until the code is the same, or accept the row and [fix the differences](compare-fixing.md) in the comparison.
 - **Nothing shows that a function starts here.** Check that the function before it ends at that address.
@@ -55,6 +73,6 @@ A function that has no row has no similar code in the original, or your objects 
 
 ## From the command line
 
-The first steps need the command line, and the window can take over after any of them. See [names from your objects](../reference/diff-command.md#names-from-your-objects) and the [names list columns](../reference/cli-mapping.md#names-list).
+The window can take over after any of these steps. See [names from your objects](../reference/diff-command.md#names-from-your-objects) and the [names list columns](../reference/cli-mapping.md#names-list).
 
 [Importing a names list](map-importing.md) · [Working on a Watcom program](build-watcom.md) · [Documentation index](../index.md)
