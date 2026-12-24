@@ -5474,6 +5474,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             std::erase_if(located_names.unproven,[&](const auto& row){return ticked.contains(row.proposed);});
         }
         for(auto& row:located_names.unproven)proposals.push_back(std::move(row));
+        withhold_names_that_are_no_text(proposals,all_names.withheld);
         for(auto& proposal:proposals)if(const auto found=all_names.protected_names.find(proposal.rva); found!=all_names.protected_names.end() && found->second.name!=proposal.proposed && proposal.second_name_of.empty()) {
             const auto& object=found->second.object;
             const bool library=object.size()>4 && std::ranges::equal(std::string_view(object).substr(object.size()-4),std::string_view(".lib"),

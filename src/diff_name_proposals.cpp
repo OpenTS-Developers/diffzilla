@@ -2,6 +2,8 @@
 #include "name_rename_decisions.hpp"
 #include "name_mapping_guard.hpp"
 #include "diff_name_proposals.hpp"
+#include "text_format.hpp"
+#include "diffzilla/metadata.hpp"
 #include "diffzilla/query.hpp"
 #include "diffzilla/relocation_conversion.hpp"
 #include "diffzilla/seed.hpp"
@@ -162,6 +164,26 @@ std::vector<NameProposal> name_proposals(const SymbolInput& original, const Symb
     return out;
 }
 
+void withhold_names_that_are_no_text(std::vector<NameProposal>& rows, std::vector<std::string>& withheld) {
+    const auto readable = [](const std::string& text) {
+        if (std::ranges::none_of(text, [](unsigned char c) { return c >= 0x80; })) return true;
+        try { validate_metadata_text(text); } catch (const ValidationError&) { return false; }
+        return true;
+    };
+    const auto show = [&](std::string& text) { if (!readable(text)) text = detail::printable_name(text); };
+    std::erase_if(rows, [&](const NameProposal& row) {
+        if (readable(row.proposed) && readable(row.second_name_of)) return false;
+        const auto& name = readable(row.proposed) ? row.second_name_of : row.proposed;
+        withheld.push_back((row.objects.empty() ? std::string{} : row.objects.front().path + ": ") + detail::printable_name(name)
+            + " has a name that is not UTF-8, so the mapping cannot have it. Rename it in your source and compare again.");
+        return true;
+    });
+    for (auto& row : rows) {
+        show(row.conflict);
+        for (auto& evidence : row.evidence) { show(evidence.function); show(evidence.instruction); }
+    }
+    for (auto& text : withheld) show(text);
+}
 std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameProposal>> groups, std::size_t* work) {
     std::vector<NameProposal> rows;
     std::unordered_map<std::string, std::size_t> positions;

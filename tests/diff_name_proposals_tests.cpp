@@ -102,6 +102,17 @@ TEST_CASE(renamed_function_and_data_keep_destinations_and_become_exact) {
     need(f.editor->undo_labels().size()==1 && f.editor->undo(),"Names must be one undo step");
     need(std::ranges::find(f.editor->draft().symbols,"g",&ProjectSymbol::id)->name=="_g","Undo lost the original name");
 }
+TEST_CASE(a_name_that_is_not_utf8_does_not_stop_the_comparison) {
+    for (const bool locate : {false, true}) {
+        Fixture f; f.options.locate = locate; f.write("yours.obj", "\xff" "_g");
+        std::erase_if(f.original.project.symbols, [](const auto& symbol) { return symbol.id == "g" || symbol.id == "gArr"; });
+        f.open();
+        const auto plan = f.compare().name_proposals;
+        need(plan.rows[index(plan, "_new_arr")].ticked, "A name that is not UTF-8 stopped another name");
+        need(std::ranges::none_of(plan.rows, [](const auto& row) { return row.proposed.front() == '\xff'; })
+            && std::ranges::any_of(plan.withheld, [](const auto& text) { return text.find("\\xff_g") != std::string::npos; }), "The name that is not UTF-8 is not explained");
+    }
+}
 TEST_CASE(the_name_of_a_constant_needs_its_contents) {
     const std::string name = "??_C@_0BA@ABCD@some?5text?$AA@";
     for (const bool same : {true, false}) {

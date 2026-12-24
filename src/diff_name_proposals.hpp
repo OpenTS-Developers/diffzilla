@@ -45,6 +45,8 @@ struct NameProposal {
 std::vector<NameProposal> name_proposals(const SymbolInput&, const SymbolInput&, const Result&,
                                          const PeImage&, CompareOptions = {}, std::string* withheld = nullptr, std::size_t* work = nullptr);
 std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameProposal>>, std::size_t* work = nullptr);
+// The mapping and the reports are UTF-8. Takes out the names that are not, and says so in the list.
+void withhold_names_that_are_no_text(std::vector<NameProposal>&, std::vector<std::string>& withheld);
 struct NameProposalPlan {
     std::vector<NameProposal> rows;
     std::string digest, mapping_digest, mapping_guard, image_sha256;
