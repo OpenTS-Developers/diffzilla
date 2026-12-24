@@ -21,7 +21,7 @@ The scan also counts includes inside `#if` blocks and block comments, so a few e
 
 ## What starts a build
 
-The panel waits until the watched folders have been quiet for 750 ms, then runs the command the usual way. Other files in those folders start nothing, including the objects and PDBs the build itself writes. If a build is already running, the change waits and the command runs again when that build exits, even if you changed the file back in the meantime, because the compiler may have read the other version. After each build the panel scans the includes again.
+The panel waits until the watched folders have been quiet for 750 ms, then runs the command the usual way. Other files in those folders start nothing, including the objects and PDBs the build itself writes. If a build is already running, the change waits and the command runs again when that build exits, even if you changed the file back in the meantime, because the compiler may have read the other version. After each build the panel scans the includes again, and a header that you edited during the build is built even if that build was the first to include it.
 
 A file that is saved without a change starts nothing. This also covers a build that writes one of its own headers again with the same text.
 
@@ -30,11 +30,19 @@ In two cases the trigger does something else:
 - **An `#include` uses a macro.** Some inputs are then unknown, and the status says so. A changed C or C++ file that no object reads still runs the command, and the output notes that the change may not affect it.
 - **Folder notifications were lost.** The command runs once, since any watched file may have changed.
 
+## When a build waits
+
+If files change during several builds in a row, the next builds wait longer: 5 seconds after the last build at first, then 10, 20 and at most 30. The first four builds don't wait, so a few saves during builds are built as usual. The status gives the changed file and the time of the next build. **Build** starts it at once.
+
+The waiting build always reads the newest text of your files. The waits end once a build finishes and no file has changed during it.
+
+If this happens without edits of yours, the build itself writes one of the watched files, such as a header with a build number or the time. Let it write that file only when its text changes.
+
+If another build uses the project or the folder under **Run in**, the change waits too, and the panel tries again every 5 seconds.
+
 ## When the trigger stops
 
 The trigger stops when the command, the open object, its paths or its approval change, when the source paths or the source root in the project settings change, and when you forget approvals. Other mapping edits don't stop it. A change made while the mapping is busy runs once the mapping is ready again.
-
-It also stops when watched files change during three builds in a row. The usual cause is a build that writes a header with a build number or the time. The last change is still built, and then the status gives the files. If the build writes such a file, let it write the file only when its text changes. If you edited the file yourself, turn the option on again. Changes to the source files of your objects are allowed for ten builds in a row, since these are usually your own edits.
 
 It watches up to 256 folders. Links and other aliases aren't resolved, so a file you edit through another spelling of its path isn't seen. The [source-change trigger rules](../reference/build-commands.md#source-change-trigger) list the limits.
 

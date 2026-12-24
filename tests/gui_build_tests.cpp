@@ -52,6 +52,7 @@
 #include <deque>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <thread>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -313,32 +314,46 @@ void write_earlier_line_approval(const QString& root, const std::string& text, c
     settings.sync();
 }
 } // namespace
-// A project whose build copies u.cpp to built.txt after `before`, and waits `after` seconds.
+// A project whose build copies u.cpp and then the headers to built.txt after `before`, and waits `after` seconds.
 struct CopyBuild {
     QTemporaryDir directory;
     std::unique_ptr<Workspace> project;
     std::unique_ptr<QSignalSpy> finished;
-    CopyBuild(int before, int after)
+    CopyBuild(int before, int after, const std::string& headers = {}, const std::map<QString, QByteArray>& files = {})
     {
         write("u.cpp", "#include \"gen.h\"\n");
         write("gen.h", "int one;\n");
+        for (const auto& [name, text] : files)
+            write(name, text);
         const auto wait = [](int seconds) { return seconds ? "ping -n " + std::to_string(seconds + 1) + " 127.0.0.1 >nul& " : std::string{}; };
-        const std::string line = wait(before) + "copy /y /b u.cpp built.txt >nul& " + wait(after) + "exit 0";
+        const std::string line = wait(before) + "copy /y /b u.cpp" + headers + " built.txt >nul 2>nul& " + wait(after) + "exit 0";
         project = std::make_unique<Workspace>(settings("[build]\nobject_command=" + toml(line) + "\n[units.u]\nsource_path='u.cpp'\n"),
                                               object_u(), [] { return true; }, directory.path());
         approve(project->root, "object_command", line);
+        set_waits(*project->panel, 1000, 1000);
         project->find<QCheckBox>("buildOnSourceChange")->setChecked(true);
         finished = std::make_unique<QSignalSpy>(project->panel.get(), &BuildPanel::finished);
+    }
+    // How long an automatic build waits after files changed during several builds in a row.
+    static void set_waits(BuildPanel& panel, int first, int longest)
+    {
+        panel.setProperty("sourceBuildFirstWait", first);
+        panel.setProperty("sourceBuildLongestWait", longest);
     }
     void write(const QString& name, const QByteArray& text)
     {
         QFile file(directory.filePath(name));
+        QDir().mkpath(QFileInfo(file).path());
         if (!QTest::qWaitFor([&] { return file.open(QIODevice::WriteOnly | QIODevice::Truncate); }, 5000))
             qFatal("The source could not be written");
         file.write(text);
     }
     void edit(int n) { write("u.cpp", "#include \"gen.h\"\nint edit_" + QByteArray::number(n) + ";\n"); }
     QString built() const { return read_file(directory.filePath("built.txt")); }
+    bool built(const QString& text, int builds) const
+    {
+        return finished->count() >= builds && !project->panel->running() && built().contains(text);
+    }
     bool watching() const { return project->panel->watching_sources(); }
 };
 class GuiBuildTests : public QObject
@@ -1111,24 +1126,25 @@ class GuiBuildTests : public QObject
     {
         QTest::addColumn<QString>("command");
         QTest::addColumn<int>("builds");
-        // The file in the message after which the watch is off.
-        QTest::addColumn<QString>("stops");
-        QTest::newRow("same content") << "echo int one;> gen.h" << 1 << QString();
-        QTest::newRow("touched source") << "copy /b u.cpp+,, >nul" << 1 << QString();
-        QTest::newRow("deleted and written again") << "del gen.h & echo int one;> gen.h" << 1 << QString();
-        QTest::newRow("same content, failing build") << "echo int one;> gen.h& exit 3" << 1 << QString();
-        QTest::newRow("changing content") << "echo //%TIME%>> gen.h" << 4 << "during 3 builds in a row (last: gen.h)";
-        QTest::newRow("changing content, failing build") << "echo //%TIME%>> gen.h& exit 3" << 4 << "during 3 builds in a row (last: gen.h)";
+        // Whether each build starts one more. After several of them, the next one waits.
+        QTest::addColumn<bool>("repeats");
+        QTest::newRow("same content") << "echo int one;> gen.h" << 1 << false;
+        QTest::newRow("touched source") << "copy /b u.cpp+,, >nul" << 1 << false;
+        QTest::newRow("deleted and written again") << "del gen.h & echo int one;> gen.h" << 1 << false;
+        QTest::newRow("same content, failing build") << "echo int one;> gen.h& exit 3" << 1 << false;
+        // The scan after the first build finds a header that no build before it read.
+        QTest::newRow("new header in a new folder") << "(if not exist sub md sub)& echo int new;> sub\\new.h" << 2 << false;
+        QTest::newRow("changing content") << "echo //%TIME%>> gen.h" << 4 << true;
+        QTest::newRow("changing content, failing build") << "echo //%TIME%>> gen.h& exit 3" << 4 << true;
         QTest::newRow("two files that take turns")
-            << "if exist turn (del turn& echo //%TIME%>> a.h) else (echo.> turn& echo //%TIME%>> b.h)" << 4 << "during 3 builds in a row (last: ";
-        // An object's own source is most likely an edit, so it takes more builds.
-        QTest::newRow("changing source") << "echo //%TIME%>> u.cpp" << 11 << "during 10 builds in a row (last: u.cpp)";
+            << "if exist turn (del turn& echo //%TIME%>> a.h) else (echo.> turn& echo //%TIME%>> b.h)" << 4 << true;
+        QTest::newRow("changing source") << "echo //%TIME%>> u.cpp" << 4 << true;
     }
     void a_build_that_writes_a_watched_file_does_not_repeat_without_end()
     {
         QFETCH(QString, command);
         QFETCH(int, builds);
-        QFETCH(QString, stops);
+        QFETCH(bool, repeats);
         QTemporaryDir directory;
         const auto write = [&](const QString& name, const QByteArray& text) {
             QFile file(directory.filePath(name));
@@ -1143,23 +1159,25 @@ class GuiBuildTests : public QObject
         Workspace project(settings("[build]\nobject_command=" + toml(line) + "\n[units.u]\nsource_path='u.cpp'\n"),
                           object_u(), [] { return true; }, directory.path());
         approve(project.root, "object_command", line);
-        auto* toggle = project.find<QCheckBox>("buildOnSourceChange");
-        toggle->setChecked(true);
+        CopyBuild::set_waits(*project.panel, 6000, 6000);
+        project.find<QCheckBox>("buildOnSourceChange")->setChecked(true);
         QTRY_VERIFY_WITH_TIMEOUT(project.panel->watching_sources(), 15000);
         QSignalSpy finished(project.panel.get(), &BuildPanel::finished);
-        write("u.cpp", "#include \"gen.h\"\n#include \"a.h\"\n#include \"b.h\"\nint edited;\n");
+        write("u.cpp", "#include \"gen.h\"\n#include \"a.h\"\n#include \"b.h\"\n#include \"sub/new.h\"\nint edited;\n");
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), builds, 60000);
-        if (!stops.isEmpty()) {
-            QVERIFY(!toggle->isChecked());
-            QTRY_VERIFY2_WITH_TIMEOUT(project.status().startsWith("Build ") && project.status().contains("Build when a source file changes is off now: ") &&
-                                          project.status().contains(stops) && project.status().endsWith("If you change a file again, press Build."),
+        if (repeats)
+            QTRY_VERIFY2_WITH_TIMEOUT(project.status().contains(" changed. Files changed during several builds in a row"),
                                       qPrintable(project.status()), 5000);
-        }
-        QTest::qWait(3000);
+        else
+            QTest::qWait(3000);
         QCOMPARE(finished.count(), builds);
-        QCOMPARE(project.panel->watching_sources(), stops.isEmpty());
-        if (!stops.isEmpty())
+        QVERIFY(project.panel->watching_sources());
+        if (repeats) {
+            // The wait ends, and the builds go on.
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), builds + 1, 30000);
+            QVERIFY(project.panel->watching_sources());
             return;
+        }
         // An edit still starts a build.
         write("u.cpp", "#include \"gen.h\"\nint edited_again;\n");
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), builds + 1, 15000);
@@ -1192,19 +1210,112 @@ class GuiBuildTests : public QObject
         QCOMPARE(finished.count(), 2);
         QVERIFY(project.panel->watching_sources() && !project.panel->running());
     }
+    void edits_during_several_builds_in_a_row_are_all_built_data()
+    {
+        QTest::addColumn<QString>("file");
+        QTest::newRow("source") << "u.cpp";
+        QTest::newRow("header") << "gen.h";
+    }
     void edits_during_several_builds_in_a_row_are_all_built()
     {
-        CopyBuild f(0, 1);
+        QFETCH(QString, file);
+        CopyBuild f(0, 1, "+gen.h");
         QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
-        f.edit(0);
-        for (int n = 1; n <= 5; ++n) {
+        const auto edit = [&](int n) { f.write(file, "int edit_" + QByteArray::number(n) + ";\n"); };
+        f.write("u.cpp", "#include \"gen.h\"\nint started;\n");
+        QTRY_VERIFY_WITH_TIMEOUT(f.project->panel->running() && f.built().contains("started;"), 15000);
+        edit(1);
+        for (int n = 2; n <= 6; ++n) {
             QTRY_VERIFY_WITH_TIMEOUT(f.project->panel->running() && f.built().contains(QString("edit_%1;").arg(n - 1)), 15000);
-            f.edit(n);
-            QTRY_COMPARE_WITH_TIMEOUT(f.finished->count(), n, 15000);
+            f.write(file, "#include \"gen.h\"\nint edit_" + QByteArray::number(n) + ";\n");
         }
-        QTRY_COMPARE_WITH_TIMEOUT(f.finished->count(), 6, 15000);
-        QVERIFY2(f.built().contains("edit_5;"), qPrintable(f.built()));
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("edit_6;", 7), qPrintable(f.built()), 15000);
+        QTest::qWait(2000);
+        QCOMPARE(f.finished->count(), 7);
+        QVERIFY(f.watching());
+    }
+    void a_build_that_waits_says_why_and_starts_on_request()
+    {
+        CopyBuild f(0, 1, "+gen.h");
+        CopyBuild::set_waits(*f.project->panel, 600000, 600000);
         QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
+        const auto header = [&](int n) { f.write("gen.h", "int header_" + QByteArray::number(n) + ";\n"); };
+        header(1);
+        for (int n = 1; n <= 4; ++n) {
+            QTRY_VERIFY_WITH_TIMEOUT(f.project->panel->running() && f.built().contains(QString("header_%1;").arg(n)), 15000);
+            header(n + 1);
+        }
+        const auto waits = [&] {
+            const auto status = f.project->status();
+            return status.startsWith("gen.h changed. Files changed during several builds in a row, so the next build starts at ") &&
+                   status.endsWith(". Press Build to start it now.");
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(waits(), qPrintable(f.project->status()), 15000);
+        QCOMPARE(f.finished->count(), 4);
+        // A save while the build waits does not start it.
+        header(6);
+        QTest::qWait(2000);
+        QCOMPARE(f.finished->count(), 4);
+        QVERIFY2(waits(), qPrintable(f.project->status()));
+        f.project->panel->build(build::BuildAction::OpenObject);
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("header_6;", 5), qPrintable(f.built()), 15000);
+        QTest::qWait(2500);
+        QCOMPARE(f.finished->count(), 5);
+        // The builds in a row have ended, so the next change is built at once, and so is one during that build.
+        header(7);
+        QTRY_VERIFY_WITH_TIMEOUT(f.project->panel->running() && f.built().contains("header_7;"), 15000);
+        header(8);
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("header_8;", 7), qPrintable(f.project->status()), 15000);
+    }
+    void an_edit_to_a_new_header_during_a_build_is_built_data()
+    {
+        QTest::addColumn<QString>("header");
+        QTest::addColumn<bool>("exists");
+        QTest::addColumn<int>("others");
+        QTest::newRow("folder that was not watched") << "sub/new.h" << true << 0;
+        QTest::newRow("folder created during the build") << "sub/new.h" << false << 0;
+        QTest::newRow("slow include scan") << "new.h" << true << 6000;
+    }
+    void an_edit_to_a_new_header_during_a_build_is_built()
+    {
+        QFETCH(QString, header);
+        QFETCH(bool, exists);
+        QFETCH(int, others);
+        std::map<QString, QByteArray> files;
+        QByteArray includes;
+        for (int n = 0; n < others; ++n) {
+            const auto name = QByteArray("many/") + QByteArray::number(n) + ".h";
+            files.emplace(name, "int x;\n");
+            includes += "#include \"" + name + "\"\n";
+        }
+        files.emplace("u.cpp", includes);
+        if (exists)
+            files.emplace(header, "int first;\n");
+        CopyBuild f(0, 2, "+" + bytes(QDir::toNativeSeparators(header)), files);
+        QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 60000);
+        f.write("u.cpp", includes + "#include \"" + header.toUtf8() + "\"\nint started;\n");
+        QTRY_VERIFY_WITH_TIMEOUT(f.project->panel->running() && f.built().contains("started;"), 15000);
+        f.write(header, "int second;\n");
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("second;", 2), qPrintable(f.built().right(200)), 30000);
+        QTest::qWait(2000);
+        QCOMPARE(f.finished->count(), 2);
+    }
+    void a_change_is_built_after_another_build_releases_the_lock()
+    {
+        CopyBuild f(0, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
+        f.project->panel->setProperty("sourceBuildRetryWait", 1000);
+        const auto locks = path(f.project->panel->coordination_directory());
+        fs::create_directories(locks);
+        auto other = build::try_acquire_build_gate(locks, build::BuildGateMode::TypeBuild);
+        QVERIFY(other.has_value());
+        f.edit(1);
+        QTRY_VERIFY2_WITH_TIMEOUT(f.project->status() == "An isolated type build is running; wait for it to finish. The change to u.cpp is built after that.",
+                                  qPrintable(f.project->status()), 5000);
+        QVERIFY(f.watching());
+        QCOMPARE(f.finished->count(), 0);
+        other.reset();
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("edit_1;", 1), qPrintable(f.project->status()), 15000);
     }
     void a_source_changed_back_during_a_build_is_built_again()
     {

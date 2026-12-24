@@ -134,9 +134,19 @@ class BuildPanel final : public QWidget
     void start_source_scan();
     void source_scan_done(std::uint64_t generation);
     void source_changed(std::vector<std::filesystem::path>, bool rescan);
+    // Reads the waiting changes on a worker, then calls start_source_build().
     void act_on_source_changes();
+    using SourceContents = std::map<std::string, std::optional<detail::FileContent>>;
+    // Starts a build when a waiting change differs from the last build, now or after a wait.
+    void start_source_build(const SourceContents&);
     // Records which files changed during a build now differ from what the build started with.
     void check_changes_during_build();
+    // Reads files on a worker, by include_scan_key. One read at a time; changes that wait are looked at again after it.
+    void read_sources(std::map<std::string, std::filesystem::path>, std::function<void(const SourceContents&)> done);
+    // Looks at the waiting changes once the folders have been quiet for a while.
+    void look_at_source_changes();
+    // How long after a build the next one starts, when changes during a build started this many in a row.
+    std::chrono::milliseconds source_build_wait(int repeats) const;
     void after_build();
     QString root_;
     std::function<bool()> ready_;
@@ -190,27 +200,34 @@ class BuildPanel final : public QWidget
     std::string source_key_;
     bool source_object_ = false;
     std::uint64_t source_generation_ = 0;
-    std::vector<std::filesystem::path> source_changes_;
-    bool source_untrusted_ = false, source_rebuild_after_ = false;
-    // Changes by include_scan_key that arrived while no build was running.
-    std::set<std::string> source_outside_;
-    bool source_untrusted_outside_ = false;
+    // Changes that no build has started for yet.
+    struct SourcePending {
+        std::vector<std::filesystem::path> changes;
+        // By include_scan_key: those that arrived during a build, and those that had another content for a while. The
+        // compiler may have read that content, so they need another build even when they are changed back.
+        std::set<std::string> inside, middle;
+        // A notification could not be read, so any watched file may have changed; and whether that was during a build.
+        bool untrusted = false, untrusted_inside = false;
+        bool empty() const { return changes.empty() && !untrusted; }
+    } source_pending_;
     // What each watched file contained when the last automatic build started, or when it was first scanned.
     std::map<std::string, detail::FileContent> source_contents_;
-    // Files changed since the running build started, and those that had another content for a while. The compiler may
-    // have read that content, so they need another build even when they are changed back.
+    // Files that changed during the running build and are not compared yet.
     std::map<std::string, std::filesystem::path> source_during_;
-    std::set<std::string> source_middle_;
-    // The last automatic build started only because of source_middle_.
+    // The last automatic build started only because of SourcePending::middle.
     bool source_middle_build_ = false;
     QTimer* source_during_timer_ = nullptr;
     // Every path that can change what the watched objects are built from.
     std::set<std::string> source_known_;
-    // Automatic builds in a row that only changes during the build before each one caused, and how many of them were
-    // caused by more than the objects' own source files.
-    int source_repeats_ = 0, source_other_repeats_ = 0;
-    // Why the watch is off, for the status after the last build it started.
-    QString source_stop_reason_;
+    // Automatic builds in a row that changes during the build before each one started.
+    int source_repeats_ = 0;
+    // The next automatic build waits, as the status says.
+    bool source_waiting_ = false;
+    std::jthread source_reader_;
+    bool source_reading_ = false;
+    std::uint64_t source_read_ = 0;
+    // The start of the build that the running include scan follows.
+    std::optional<std::filesystem::file_time_type> source_scan_build_;
     std::filesystem::file_time_type build_started_{}, build_ended_{};
 };
 } // namespace diffzilla::gui

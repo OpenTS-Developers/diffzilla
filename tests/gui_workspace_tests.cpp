@@ -2867,8 +2867,12 @@ class GuiWorkspaceTests final : public QObject
         detail::path_probe_observer = refuse_test_share;
         const auto cleanup = qScopeGuard([&] { unblock(); detail::path_probe_observer = nullptr; });
         auto watcher = std::make_unique<SourceChangeWatcher>(std::vector{share}, [](auto, bool) {});
+        QSignalSpy opened(watcher.get(), &SourceChangeWatcher::opened);
         QTRY_VERIFY_WITH_TIMEOUT(watch_opening.load(), 5000);
+        QVERIFY(watcher->opening() && opened.isEmpty());
         unblock();
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, 5000);
+        QVERIFY(!watcher->opening());
         QTRY_VERIFY_WITH_TIMEOUT(watcher->problem().contains("Synthetic unavailable directory"), 5000);
         QVERIFY(watcher->problem().contains("Press Refresh"));
         watcher.reset();

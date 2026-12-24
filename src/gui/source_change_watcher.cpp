@@ -62,10 +62,12 @@ public:
                 emit failed(watch_problem(directory, QString::fromUtf8(error.what())));
             }
         }
+        emit opened();
     }
 signals:
     void changed(const QStringList& paths, bool rescan);
     void failed(const QString& problem);
+    void opened();
 private:
     std::vector<std::unique_ptr<DirectoryRead>> reads_;
 };
@@ -126,6 +128,7 @@ SourceChangeWatcher::SourceChangeWatcher(const std::vector<std::filesystem::path
     }
     if (remote.empty())
         return;
+    opening_ = true;
     auto* thread = new QThread;
     auto* worker = new RemoteDirectoryWatch;
     worker->moveToThread(thread);
@@ -140,6 +143,10 @@ SourceChangeWatcher::SourceChangeWatcher(const std::vector<std::filesystem::path
         notify(std::move(paths), rescan);
     }, Qt::QueuedConnection);
     connect(worker, &RemoteDirectoryWatch::failed, this, report, Qt::QueuedConnection);
+    connect(worker, &RemoteDirectoryWatch::opened, this, [this] {
+        opening_ = false;
+        emit opened();
+    }, Qt::QueuedConnection);
     connect(thread, &QThread::started, worker, [worker, remote = std::move(remote)] { worker->start(remote); }, Qt::QueuedConnection);
     thread->start();
 }

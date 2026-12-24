@@ -1539,6 +1539,9 @@ gui_build.the_timeout_is_saved_and_used	*	gui
 gui_build.a_build_that_writes_a_watched_file_does_not_repeat_without_end	*	gui
 gui_build.an_edit_during_an_automatic_build_starts_one_more_build	*	gui
 gui_build.edits_during_several_builds_in_a_row_are_all_built	*	gui
+gui_build.a_build_that_waits_says_why_and_starts_on_request	*	gui
+gui_build.an_edit_to_a_new_header_during_a_build_is_built	*	gui
+gui_build.a_change_is_built_after_another_build_releases_the_lock	*	gui
 gui_build.a_source_changed_back_during_a_build_is_built_again	*	gui
 gui_build.an_edit_just_after_a_build_is_built	*	gui
 gui_build_integration.build_waits_for_mapper_score_reader	*	gui

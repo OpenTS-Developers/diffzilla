@@ -22,12 +22,16 @@ public:
     ~SourceChangeWatcher() override;
     // Directories that cannot be watched, or empty.
     const QString& problem() const noexcept { return problem_; }
+    // True until opened(): folders on the network open on another thread, and a change before that is not reported.
+    bool opening() const noexcept { return opening_; }
 signals:
+    void opened();
     void problemChanged(const QString& problem);
 private:
     struct Impl;
     void watch_local(const std::filesystem::path &);
     std::unique_ptr<Impl> impl_;
     QString problem_;
+    bool opening_ = false;
 };
 } // namespace diffzilla::gui
