@@ -440,22 +440,26 @@ In a project with a Watcom compiler, `review_rows` also has a row for each range
 | Field | Meaning |
 |---|---|
 | `section`, `offset`, `end` | The range in your object. |
-| `size` | The bytes in the original. They differ from `end` minus `offset` only when a constant is another one, or is missing in your object. |
+| `size` | The bytes in the original. They differ from `end` minus `offset` only when a constant is another one, or is missing in your object. For a missing one, `offset` and `end` are equal, and the row's `object_name` gives the address and size in the original. |
 | `basis` | `references`: code or data of this module leads to the range in the original, or to places on both sides of it, and the bytes are the same. `contents`: only the bytes are the same. `position`: it is between two such places, and the bytes differ. |
 
 Only `references` rows can be ticked by default. The row's `code` says why one is not:
 
 | Code | Meaning |
 |---|---|
-| `constants-not-referenced` | Only the bytes are the same. The module beside this one can start with the same constant. |
+| `constants-not-referenced` | Only the bytes are the same. The module beside this one can start with the same constant. A text that nothing refers to, behind the last one that something does, always gets this code. |
 | `constants-differ` | The bytes differ between two places of this module. |
-| `constants-one-reference` | A single constant shows the place, and what uses it is not identical. |
-| `constants-pointer` | A pointer in the range leads to something the mapping does not have, or to another place than in your object. |
+| `constants-one-reference` | A single constant shows the place. What uses it is not identical, or several other constants of the object are together elsewhere. |
+| `constants-pointer` | A pointer in the range leads to something the mapping does not have, to a variable without a name, or to another place than in your object. |
 | `constants-used-elsewhere` | Another module leads to these bytes too. |
 | `constants-end-unknown` | The bytes differ, and nothing behind them shows where the segment goes on. Can't be ticked. |
 | `constants-disorder` | Functions of the object lead to its constants in another order than your object has them. Can't be ticked. |
-| `constants-with-a-name`, `constants-overlap` | The mapping has a symbol there, or another module owns the bytes. Can't be ticked. |
+| `constants-with-a-name` | The mapping has a symbol there. Can't be ticked, except when the symbol is in front of the range and has no size: it can be an array that covers the range. |
+| `constants-overlap` | Another module owns bytes there. Can't be ticked. |
 | `constants-in-several-objects` | Constants of another object of the comparison can be there. Can't be ticked. |
+| `section-unclear` | The range does not fit in one logical section. Can't be ticked. |
+
+When a comparison no longer has an object in memory, its constants are not looked for. The object's `left_alone` list then has an entry with the code `constants-not-loaded`. Preview that object by itself.
 
 Pointers inside a range become relocations, when their targets are in the mapping or in a ticked range. The evidence that `--apply` writes for the module lists its ranges with their `basis`. The relocations of the code get their targets from the next `scan`.
 

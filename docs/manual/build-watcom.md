@@ -106,7 +106,7 @@ Watcom gives strings and other constants no name, so no symbol shows where they 
 1. In the comparison workspace, open an object and choose **Create module…**. If the object has a module already, the button says **Add … to module**, and the same review adds what is missing.
 2. Look at the rows with **(no name)**. Each is a range such as `CONST+0 to CONST+4e6`, which is a segment of your object and two offsets in it.
 3. Leave the ticks as they are, or tick more ranges after you read their reasons, and confirm.
-4. Go to the mapper, select the module and choose **Edit > Scan module for relocations**. The references now lead to the ranges, and the strings still need no names.
+4. Go to the mapper, select the module and choose **Edit > Scan module for relocations**. The references now lead to the ranges, and the strings still need no names. A reference to a string that no range has stays without a target.
 
 diffzilla finds the ranges from the code. When two functions use two strings, both sides give the distance between them, and Watcom's linker never moves or merges the parts of a segment. A ticked range is one that code or data of this module leads to in the original, or that is between two such places. Its bytes are the same as in your object.
 
@@ -114,10 +114,11 @@ These ranges are not ticked:
 
 | Reason | What to do |
 |---|---|
-| Nothing in this module leads to the bytes. | They are the same as yours, at the start or the end of the segment. Tick the range if the next module starts behind it. |
+| Nothing in this module leads to the bytes. | They are the same as yours, at the start or the end of the segment. Often it is a file name that `__FILE__` left behind. Tick the range if the next module starts behind it. |
 | The bytes differ, or your object has nothing there, between two constants of this module. | A string in your source is another one, or is missing. Correct the source, or tick the range to give the module the original's bytes. |
-| Only one constant shows the place. | The function that uses it is not identical. Compare it first, or check the string by eye. |
-| A pointer in the range leads to something that the mapping does not have. | Add the name, then open the review again. |
+| Only one constant shows the place. | The function that uses it is not identical, or the other strings of the module are together elsewhere. Compare the function first, or check the string by eye. |
+| A pointer in the range leads to something that the mapping does not have. | Add the name, then open the review again. A static variable without a name has none: check the pointer in the mapper, then tick the range. |
+| A name without a size is in front of the range. | Give that symbol its size, then open the review again. |
 | Another module or a name is in the range, or functions disagree. | Look at those bytes in the mapper. To decide yourself, select the rows of the range there and choose **Edit > Create allocation…**. |
 
 A pointer from the module's data to a string, as in a table of messages, stays a number. See [Find and decide references](map-code-and-data.md#find-and-decide-references).
