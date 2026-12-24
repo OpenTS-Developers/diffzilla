@@ -39,7 +39,7 @@ diffzilla sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]
 diffzilla symbol-leads PROJECT --image EXE (--preview [--objects DIR] | --apply --plan FILE)
 diffzilla switch-storage PROJECT --image EXE --owner ID --file JSON (--preview | --apply --evidence ID --source ID --record N)
   [--format text|json | --json]
-diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]
+diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END | --all) [--preview]
 diffzilla edit PROJECT --changes REQUEST.toml [--image EXE] [--preview]
 diffzilla undo PROJECT --change CHANGE_ID
 diffzilla convert-relocations PROJECT [--preview]

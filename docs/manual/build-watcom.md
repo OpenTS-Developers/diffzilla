@@ -91,9 +91,11 @@ A linker map doesn't have the names that the compiler makes for vtables, type da
 1. Run `diffzilla diff PROJECT --image EXE --mode image --rebuilt-root OBJECTS --name-proposals names.csv`. Add `--locate` to also find functions by their code.
 2. Look through the file. Only rows with 1 in the `ticked` column are used.
 3. Run `diffzilla names-list PROJECT --image EXE --file names.csv --apply`.
-4. Run `diffzilla scan PROJECT --image EXE --module MODULE` for each module, so that the operands that use these addresses get their relocations.
+4. Run `diffzilla scan PROJECT --image EXE --all`, so that the operands that use these addresses get their relocations.
 
-These names make the functions match. They don't compare the contents of an array: a static has a data row of its own, and `names-list` adds the name as an external. For that, give the symbol its module and size, and set **Binding** to **Local** on the Symbol tab.
+In the window, **Apply names in the mapping…** on the Object page does the first three steps for the open object.
+
+These names make the functions match. The file also says which of them are statics, such as `$Wsi` and `$Wbi`, and `names-list` adds those as statics. To compare the contents of an array too, give its static a module with **Create module**.
 
 [Naming an original without names](map-without-names.md) repeats these steps until nothing is left to propose.
 
