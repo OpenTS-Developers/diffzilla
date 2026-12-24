@@ -317,10 +317,10 @@ Reports what a function at an address reaches. It writes no project records and 
 ## scan
 
 ```text
-diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]
+diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END | --all) [--preview]
 ```
 
-Proposes references from the decoded operands and stored data words of one scope: a module, one allocation (`--contribution`), or an address range (`--rva START --end END`).
+Proposes references from the decoded operands and stored data words of one scope: a module, one allocation (`--contribution`), or an address range (`--rva START --end END`), or the allocations in all executable sections of the original (`--all`).
 
 - **Scope.** Exactly one is required. No scope, or two, returns 1. A missing or malformed range endpoint returns 2.
 - **Output.** How many candidates it added and how many were left unbound; the unchanged, updated, withdrawn, differing, unproposed, skipped and unmapped counts; then the same file and entity plan as `edit`.

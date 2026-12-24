@@ -1283,6 +1283,10 @@ id = ["{derived_id(image_hash, "reference", "0x1002")}", "{references[0x100D]["i
           "A settled rescan changed the project: " + quiet)
 
     invoke(cli, "scan", project, "--image", image, "--module", "entry", "--contribution", code, expected=1)
+    whole = invoke(cli, "scan", project, "--image", image, "--all")
+    equal("RVA 0x1000.." in whole and "3 unchanged" in whole and whole.rstrip().endswith("No changes"), True,
+          "A scan of all code read something else: " + whole)
+    invoke(cli, "scan", project, "--image", image, "--all", "--module", "entry", expected=2)
     invoke(cli, "scan", project, "--image", image, "--rva", "0x1000", expected=2)
     invoke(cli, "scan", project, "--image", image, "--module", "absent", expected=1)
 

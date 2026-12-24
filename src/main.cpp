@@ -614,7 +614,7 @@ void usage()
            "  replicated PROJECT --image EXE --all [--readopt] [--preview]\n"
            "  discover-function PROJECT --image EXE --rva ADDRESS\n"
            "  sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]\n"
-           "  scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]\n"
+           "  scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END | --all) [--preview]\n"
            "  edit PROJECT --changes REQUEST.toml [--preview]\n"
            "  undo PROJECT --change CHANGE_ID\n"
            "  convert-relocations PROJECT [--preview]\n"
@@ -747,7 +747,7 @@ int cli_main(int argc, char** argv)
          {"--family", "--id", "--group", "--member", "--unit", "--reference", "--search", "--status", "--offset",
           "--limit"}},
         {"sweep", {"--image", "--rva", "--to-boundary"}},
-        {"scan", {"--image", "--module", "--contribution", "--rva", "--end", "--preview"}},
+        {"scan", {"--image", "--module", "--contribution", "--rva", "--end", "--all", "--preview"}},
         {"inspect", {"--module", "--reloc", "--symbol", "--claim", "--grade", "--axis", "--image"}},
         {"check", {"--module", "--image", "--full"}},
         {"coverage", {"--image", "--section", "--json", "--ranges"}},
@@ -781,7 +781,7 @@ int cli_main(int argc, char** argv)
             || (command == "symbol-leads" && (option == "--preview" || option == "--apply"))
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
             || (command == "coverage" && option == "--json")
-            || (command == "link-aliases" && (option == "--preview" || option == "--all"))
+            || ((command == "scan") && option == "--all") || (command == "link-aliases" && (option == "--preview" || option == "--all"))
             || (command == "reference-aliases" && (option == "--preview" || option == "--replace" || option == "--json"))
             || (command == "names-list" && (option == "--preview" || option == "--apply" || option == "--confirm-uncalled-functions" || option == "--rename-ticked"));
         // Libraries come from several folders, and each --library-root adds one.
@@ -1932,13 +1932,31 @@ int cli_main(int argc, char** argv)
                 label = "Scan " + hex(*start) + ".." + hex(*end);
             }
             const auto image = diffzilla::load_pe(native_path(options.at("--image")));
+            std::vector<diffzilla::ScanScope> scopes{scope};
+            if (options.contains("--all")) {
+                if (!label.empty()) { std::cerr << "Use --all without --module, --contribution, --rva and --end.\n"; return 2; }
+                label = "Scan all code";
+                scopes.clear();
+                for (const auto& section : image.sections()) {
+                    if (!(section.characteristics & 0x20000000) || !section.raw_size) continue;
+                    scope.begin = diffzilla::Rva{section.rva};
+                    scope.end = std::uint64_t{section.rva} + std::min(section.raw_size, section.virtual_size ? section.virtual_size : section.raw_size);
+                    // A scan needs an allocation, and this section can be without one.
+                    if (std::ranges::any_of(project.contributions, [&](const auto& c) { return std::uint64_t{c.rva.value} + c.size > scope.begin->value && c.rva.value < scope.end; }))
+                        scopes.push_back(scope);
+                }
+                if (scopes.empty()) { std::cerr << "No module has code to scan. Run create-module first.\n"; return 1; }
+            }
             diffzilla::ProjectEditor editor(snapshot);
-            diffzilla::ScanSummary summary;
+            std::vector<diffzilla::ScanSummary> summaries;
             editor.apply(label, [&](diffzilla::Project& draft) {
-                summary = diffzilla::scan_references(draft, image, scope);
+                for (const auto& each : scopes) summaries.push_back(diffzilla::scan_references(draft, image, each));
             });
-            std::cout << diffzilla::scan_report(summary) << '\n';
-            for (const auto& note : summary.notes) std::cout << "note " << note << '\n';
+            for (std::size_t i = 0; i < summaries.size(); ++i) {
+                if (options.contains("--all")) std::cout << "RVA " << hex(scopes[i].begin->value) << ".." << hex(static_cast<std::int64_t>(scopes[i].end)) << '\n';
+                std::cout << diffzilla::scan_report(summaries[i]) << '\n';
+                for (const auto& note : summaries[i].notes) std::cout << "note " << note << '\n';
+            }
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label),
                            options.contains("--preview"));
         }
