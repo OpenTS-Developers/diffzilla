@@ -152,13 +152,18 @@ std::size_t stranded_references(const Contributions& contributions, const Refere
     if (!record.contribution_id.empty()) {
         if (const auto* owner = find_row(contributions, record.contribution_id)) module = owner->module_id;
     }
-    std::size_t count = 0;
+    std::size_t count = 0, outside = 0;
+    std::unordered_set<std::string_view> users;
     for (const auto& reference : references) {
         if (reference.target_id != record.id || reference.state != ReferenceState::Accepted) continue;
         const auto* source = find_row(contributions, reference.contribution_id);
-        if (module.empty() || !source || source->module_id != module) ++count;
+        ++count;
+        if (source) users.insert(source->module_id);
+        if (!source || source->module_id != module) ++outside;
     }
-    return count;
+    // As check_project: no module has the static yet, and the one that refers to it can be its module.
+    if (module.empty()) return users.size() > 1 ? count : 0;
+    return outside;
 }
 
 void check_symbol_record(const Project& project, std::string_view operation, const ProjectSymbol& record)

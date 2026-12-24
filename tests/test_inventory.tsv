@@ -1364,6 +1364,7 @@ editor_save.stale_commit_preserves_session	*	core
 export.a_decision_unblocks_its_unit	*	core
 export.a_deep_destination_publishes_the_same_package	*	core
 export.a_rebuilt_root_names_the_units_it_finds	*	core
+export.a_static_without_a_module_is_exported_as_an_undefined_symbol	*	core
 export.a_symbol_without_relocations_is_reported_once	*	core
 export.a_value_outside_the_image_does_not_warn	*	core
 export.address_ordered_objects_and_listings	*	core
@@ -2494,6 +2495,7 @@ named_index_failure	Release	fault
 names_list.a_binding_column_adds_statics	*	core
 names_list.a_header_column_that_is_not_read_is_ignored_and_named	*	core
 names_list.a_header_names_and_orders_the_columns	*	core
+names_list.a_refused_static_does_not_stop_the_other_rows	*	core
 names_list.a_second_name_is_added_only_when_the_row_says_so	*	core
 names_list.a_size_that_wraps_or_covers_a_symbol_is_skipped	*	core
 names_list.added_names_repoint_stored_relocations	*	core

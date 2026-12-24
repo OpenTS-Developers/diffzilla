@@ -1,6 +1,7 @@
 #include "diffzilla/export.hpp"
 #include "discovery_fixture.hpp"
 
+#include "diffzilla/diff.hpp"
 #include "diffzilla/reference.hpp"
 #include "diffzilla/scan.hpp"
 
@@ -257,6 +258,25 @@ void a_deep_destination_publishes_the_same_package()
             "a deep destination changed the package bytes");
     std::error_code ignored;
     fs::remove_all(physical(temporary.path), ignored);
+}
+
+// A static of a names list has no module until Create module gives it one. The relocation then needs an undefined external.
+void a_static_without_a_module_is_exported_as_an_undefined_symbol()
+{
+    Temporary temporary;
+    const auto image = parse_pe(image_bytes());
+    auto project = fixture(image);
+    std::erase_if(project.contributions, [](const auto& c) { return c.id == "c-data"; });
+    project.symbols[2].contribution_id.clear();
+    project.symbols[2].binding = SymbolBinding::Local;
+    const auto one = export_module(published(project, temporary.path / "one"), image, "alpha", temporary.path / "one-out");
+    require(one.exported == 1, "a static without a module stops the export");
+    const auto object = diff::parse_coff(read_binary(temporary.path / "one-out" / "objects" / "alpha.obj"));
+    const auto data = std::ranges::find(object.symbols(), "_data", [](const auto& symbol) { return symbol.name; });
+    require(data != object.symbols().end() && !data->section && data->storage_class == 2, "the static is not an undefined external symbol");
+    // With two modules it is the static of neither or one of them, and nothing shows which.
+    project.references[1].state = ReferenceState::Accepted;
+    rejects([&] { (void)export_module(published(project, temporary.path / "two"), image, "alpha", temporary.path / "two-out"); }, "external-local-symbol");
 }
 
 void one_module_uses_the_same_package_shape()
@@ -690,6 +710,7 @@ int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"publishes_every_module_as_one_package", publishes_every_module_as_one_package},
+        {"a_static_without_a_module_is_exported_as_an_undefined_symbol", a_static_without_a_module_is_exported_as_an_undefined_symbol},
         {"one_module_uses_the_same_package_shape", one_module_uses_the_same_package_shape},
         {"a_deep_destination_publishes_the_same_package", a_deep_destination_publishes_the_same_package},
         {"a_rebuilt_root_names_the_units_it_finds", a_rebuilt_root_names_the_units_it_finds},

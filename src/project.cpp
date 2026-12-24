@@ -1451,6 +1451,28 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         }
     }
     checked = 0;
+    // The modules that refer to each static without a module. The static belongs to one object, so one module that refers
+    // to it can be that object's, and an export refers to it as an external until then. With an external of the same name,
+    // the link would take that one.
+    std::optional<std::unordered_map<std::string_view, std::unordered_set<std::string_view>>> static_users;
+    std::unordered_set<std::string_view> taken_names;
+    const auto one_user = [&](const ProjectSymbol& s) {
+        if (!static_users) {
+            static_users.emplace();
+            for (const auto& r : project.references) {
+                if (r.state != ReferenceState::Accepted) continue;
+                const auto target = index.symbols.find(r.target_id);
+                if (target == index.symbols.end() || target->second->binding != SymbolBinding::Local || !target->second->contribution_id.empty()) continue;
+                if (const auto owner = index.contributions.find(r.contribution_id); owner != index.contributions.end())
+                    (*static_users)[target->second->id].insert(owner->second->module_id);
+            }
+            std::unordered_set<std::string_view> names;
+            for (const auto& [id, users] : *static_users) names.insert(index.symbols.at(id)->name);
+            for (const auto& other : project.symbols)
+                if (other.binding != SymbolBinding::Local && names.contains(other.name)) taken_names.insert(other.name);
+        }
+        return static_users->at(s.id).size() == 1 && !taken_names.contains(s.name);
+    };
     std::unordered_map<std::string_view, std::vector<const ProjectReference*>> fields;
     for (const auto& r : project.references) {
         detail::task_checkpoint(control);
@@ -1496,7 +1518,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         if (auto target = index.symbols.find(r.target_id); target != index.symbols.end()) {
             const auto* s = target->second;
             const auto defining = index.contributions.find(s->contribution_id);
-            if (s->binding == SymbolBinding::Local && (defining == index.contributions.end() || defining->second->module_id != c->module_id))
+            if (s->binding == SymbolBinding::Local && (defining == index.contributions.end() ? !one_user(*s) : defining->second->module_id != c->module_id))
                 report(Severity::Error, "external-local-symbol", r.id, c->module_id, "Reference targets a local symbol outside its module");
         }
         if (r.target_id.starts_with("anchor:") && index.target_contribution(r.target_id)->common)

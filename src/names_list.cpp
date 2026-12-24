@@ -6,6 +6,7 @@
 #include "diffzilla/metadata.hpp"
 #include "name_rename_decisions.hpp"
 #include "operations_execution.hpp"
+#include "same_object_path.hpp"
 #include "name_mapping_guard.hpp"
 #include "json.hpp"
 #include "diffzilla/seed.hpp"
@@ -968,21 +969,37 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         if (has_data_view && !needs_compiler_revalidation)
             data_view_dependencies = detail::ordinary_data_view_symbol_dependencies(mapping, control);
     }
-    // A static that two modules refer to can't be exported, so a name that they share stays external.
-    std::unordered_map<std::string_view, std::set<std::string_view>> users;
+    // A static that two modules refer to can't be exported. With one, it has to be the module of the object that has it.
+    std::unordered_map<std::string_view, std::set<std::string_view>> users;      // Of a symbol.
+    std::unordered_map<std::uint32_t, std::set<std::string_view>> address_users; // Of an address that gets a static.
     bool have_users = false;
-    const auto shared_static = [&](const ProjectSymbol& symbol, SymbolBinding binding) -> std::string {
-        if (binding != SymbolBinding::Local) return {};
+    const auto no_static = [&](std::size_t row, std::uint32_t rva, const ProjectSymbol* symbol) -> std::string {
         if (!have_users) {
             have_users = true;
+            for (std::size_t i = 0; i < plan.entries.size(); ++i)
+                if (plan.entries[i].binding == SymbolBinding::Local && plan.entries[i].outcome != NamesListOutcome::Skip) address_users[rvas[i]];
             std::unordered_map<std::string_view, std::string_view> owners;
             for (const auto& c : mapping.contributions) owners.emplace(c.id, c.module_id);
-            for (const auto& reference : mapping.references)
-                if (const auto owner = owners.find(reference.contribution_id); owner != owners.end() && reference.state == ReferenceState::Accepted)
-                    users[reference.target_id].insert(owner->second);
+            const Listing listing(mapping, &image);
+            for (const auto& reference : mapping.references) {
+                const auto owner = owners.find(reference.contribution_id);
+                if (owner == owners.end() || reference.state != ReferenceState::Accepted) continue;
+                users[reference.target_id].insert(owner->second);
+                const auto info = listing.reference(reference.id);
+                const auto destination = info && info->intended_target ? info->intended_target : reference.observed_target;
+                if (!destination) continue;
+                if (const auto found = address_users.find(destination->value); found != address_users.end()) found->second.insert(owner->second);
+            }
         }
-        const auto found = users.find(symbol.id);
-        return found != users.end() && found->second.size() > 1 ? "relocations of " + std::to_string(found->second.size()) + " modules lead to " + symbol.name + ", so it can't be a static" : std::string{};
+        auto modules = address_users[rva];
+        if (symbol) if (const auto found = users.find(symbol->id); found != users.end()) modules.insert(found->second.begin(), found->second.end());
+        if (modules.size() > 1) return "relocations of " + std::to_string(modules.size()) + " modules lead to " + plan.entries[row].name + ", so it can't be a static";
+        const auto& objects = file.rows[row].objects;
+        if (modules.empty() || objects.empty()) return {};
+        const auto module = std::ranges::find(mapping.modules, *modules.begin(), &Module::id);
+        if (module == mapping.modules.end() || module->object_path.empty()
+            || std::ranges::any_of(objects, [&](const auto& object) { return detail::same_object_path(module->object_path, object.path); })) return {};
+        return "a relocation of module " + module->name + " leads to " + plan.entries[row].name + ", and " + objects.front().path + ", which has the static, is not its object";
     };
     bool has_replacements = false;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {
@@ -1021,7 +1038,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                     skip(entry, "the list gives " + same->name + " another binding, but several symbols have this address");
                     continue;
                 }
-                if (const auto reason = shared_static(*same, *entry.binding); !reason.empty()) { skip(entry, reason); continue; }
+                if (*entry.binding == SymbolBinding::Local)
+                    if (const auto reason = no_static(i, rva, same); !reason.empty()) { skip(entry, reason); continue; }
                 if (same->kind == SymbolKind::Function || same->size) entry.size.reset();
                 entry.outcome = NamesListOutcome::SetBinding;
                 continue;
@@ -1087,7 +1105,9 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
             }
             entry.symbol = other->id; entry.current_name = other->name; entry.kind = other->kind;
             // The module of an owned symbol depends on its binding, so a rename leaves that as it is.
-            if (!entry.binding || !other->contribution_id.empty() || !shared_static(*other, *entry.binding).empty()) entry.binding = other->binding;
+            if (!entry.binding || !other->contribution_id.empty()) entry.binding = other->binding;
+            else if (*entry.binding == SymbolBinding::Local && other->binding != SymbolBinding::Local)
+                if (const auto reason = no_static(i, rva, other); !reason.empty()) { skip(entry, reason); continue; }
             if (plan.replacement_review) {
                 has_replacements = entry.replacement_available = true;
                 skip(entry, "Existing name left unchanged unless you select this replacement.");
@@ -1121,6 +1141,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                             + std::to_string(rva - item->start) + " bytes from its start");
             continue;
         }
+        if (entry.binding == SymbolBinding::Local)
+            if (const auto reason = no_static(i, rva, nullptr); !reason.empty()) { skip(entry, reason); continue; }
         entry.symbol = new_id(rva, entry.name);
     }
     // A second name takes everything but its name from the symbol that it is a second name of.

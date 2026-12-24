@@ -719,19 +719,60 @@ TEST_CASE(an_existing_binding_changes_only_without_a_module)
                              {"more", "n", project.sections.front().id, Rva{0x1005}, 5, SectionKind::Code, 1},
                              {"own", "m", project.sections.front().id, Rva{names_function(1)}, 1, SectionKind::Code, 1}};
     project.symbols = {symbol("free", "_free", names_function(0), SymbolKind::Function), symbol("owned", "_owned", names_function(1), SymbolKind::Function),
-                       symbol("shared", "_shared", names_function(2), SymbolKind::Function)};
+                       symbol("shared", "_shared", names_function(2), SymbolKind::Function), symbol("one", "_one", names_function(3), SymbolKind::Function)};
     project.symbols[1].contribution_id = "own";
     project.references = {{"a", "code", Rva{0x1001}, RelocationKind::Rel32, "shared", 0, Rva{names_function(2)}},
-                          {"b", "more", Rva{0x1006}, RelocationKind::Rel32, "shared", 0, Rva{names_function(2)}}};
+                          {"b", "more", Rva{0x1006}, RelocationKind::Rel32, "shared", 0, Rva{names_function(2)}},
+                          {"c", "own", Rva{names_function(1) + 1}, RelocationKind::Rel32, "one", 0, Rva{names_function(3)}}};
+    project.contributions.back().size = 5;
     const auto header = std::string("address,name,binding\n");
     const auto plan = plan_names_list(project, image, parse_names_list(header + va(names_function(0)) + ",_free,local\n"
-        + va(names_function(1)) + ",_owned,local\n" + va(names_function(2)) + ",_shared,local\n"));
-    need(at_line(plan, 2).outcome == NamesListOutcome::SetBinding && plan.counts.bindings_changed == 1, "A name without a module did not change");
+        + va(names_function(1)) + ",_owned,local\n" + va(names_function(2)) + ",_shared,local\n" + va(names_function(3)) + ",_one,local\n"));
+    need(at_line(plan, 2).outcome == NamesListOutcome::SetBinding && plan.counts.bindings_changed == 2, "A name without a module did not change");
+    need(at_line(plan, 5).outcome == NamesListOutcome::SetBinding, "A name that one module uses did not become a static: " + at_line(plan, 5).reason);
     need(at_line(plan, 3).reason.find("allocation") != std::string::npos, "The binding of an owned symbol changed: " + at_line(plan, 3).reason);
     need(at_line(plan, 4).reason.find("2 modules") != std::string::npos, "A name that two modules use became a static: " + at_line(plan, 4).reason);
     apply_names_list(project, plan);
     need(named(project, "_free")->binding == SymbolBinding::Local && named(project, "_owned")->binding == SymbolBinding::External
-             && named(project, "_shared")->binding == SymbolBinding::External, "The wrong bindings changed");
+             && named(project, "_shared")->binding == SymbolBinding::External && named(project, "_one")->binding == SymbolBinding::Local, "The wrong bindings changed");
+    const auto outside = [&] { return std::ranges::count(check_project(project, {}, &image), "external-local-symbol", &Diagnostic::code); };
+    need(outside() == 0, "Check refuses a static that has no module yet");
+    // An export would give the relocation to the external.
+    project.symbols.push_back(symbol("same", "_one", names_function(0) + 8, SymbolKind::Function));
+    need(outside() == 1, "Check accepts a relocation to a static that the link would confuse with an external");
+}
+
+// The mapping has a placeholder where the object has a static, and relocations already lead to it.
+TEST_CASE(a_refused_static_does_not_stop_the_other_rows)
+{
+    const auto image = original();
+    auto project = mapping(image);
+    project.modules = {{"m", "Module", "unit.obj", "modules/m.toml"}, {"n", "Other", "other.obj", "modules/n.toml"}};
+    project.contributions = {{"code", "m", project.sections.front().id, Rva{0x1000}, 5, SectionKind::Code, 1},
+                             {"more", "n", project.sections.front().id, Rva{0x1005}, 5, SectionKind::Code, 1}};
+    project.symbols = {symbol("one", "_tmp1", names_function(0), SymbolKind::Function), symbol("two", "_tmp2", names_function(1), SymbolKind::Function)};
+    project.references = {{"a", "code", Rva{0x1001}, RelocationKind::Rel32, "two", 0, Rva{names_function(1)}},
+                          {"b", "more", Rva{0x1006}, RelocationKind::Rel32, "one", 0, Rva{names_function(0)}}};
+    const auto both = std::string("address,name,current,ticked,binding\n") + va(names_function(0)) + ",_helper,_tmp1,1,local\n" + va(names_function(1)) + ",_other,_tmp2,1,local\n";
+    const auto applied = [&](Project draft, const std::string& text) {
+        const auto plan = plan_names_list(draft, image, parse_names_list(text), {}, nullptr, true);
+        apply_names_list(draft, plan);
+        need(plan_names_list(draft, image, parse_names_list(text), {}, nullptr, true).counts.renamed == 0, "The preview and the change differ");
+        return std::pair{plan, std::move(draft)};
+    };
+    const auto [plan, changed] = applied(project, both);
+    need(plan.counts.renamed == 2 && named(changed, "_helper")->binding == SymbolBinding::Local && named(changed, "_other")->binding == SymbolBinding::Local,
+         "A static that one module refers to was not renamed: " + names_list_report(plan));
+    project.references.push_back({"c", "code", Rva{0x1000}, RelocationKind::Rel32, "one", 0, Rva{names_function(0)}});
+    const auto [refused, rest] = applied(project, both);
+    need(refused.counts.renamed == 1 && at_line(refused, 2).reason.find("2 modules") != std::string::npos && named(rest, "_other") && named(rest, "_tmp1"),
+         "A static that two modules refer to stopped the list or was accepted: " + names_list_report(refused));
+    // A new name gets the relocations that lead to its address now.
+    project.symbols.clear();
+    for (auto& reference : project.references) reference.target_id.clear();
+    const auto [added, last] = applied(project, "address,name,binding\n" + va(names_function(0)) + ",_helper,local\n" + va(names_function(1)) + ",_other,local\n");
+    need(added.counts.added == 1 && at_line(added, 2).reason.find("2 modules") != std::string::npos && named(last, "_other")->binding == SymbolBinding::Local,
+         "A new static that two modules refer to was added: " + names_list_report(added));
 }
 
 TEST_CASE(a_second_name_is_added_only_when_the_row_says_so)
@@ -770,6 +811,8 @@ TEST_CASE(rows_that_older_builds_would_misread_have_their_own_record)
 {
     const auto header = std::string("address,name,proposal_record,mapping_guard,binding\n");
     const auto rows = [&](std::string record) { return header + va(names_function(0)) + ",_a," + record + "," + std::string(64, 'a') + ",local\n"; };
+    const auto file = parse_names_list(rows(std::string(name_record_with_binding)));
+    need(file.rejected.empty() && file.rows.size() == 1 && file.rows[0].binding == SymbolBinding::Local, "The record for a static was not read");
     bool refused = false;
     try { (void)parse_names_list(rows("name-9")); } catch (const ValidationError& error) { refused = std::string(error.what()).find("unknown proposal record") != std::string::npos; }
     need(refused, "An unknown record was read");

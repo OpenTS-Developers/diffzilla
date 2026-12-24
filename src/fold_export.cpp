@@ -987,6 +987,9 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
                         s.size=owned->second->storage_end-owned->second->start.value;
                 }
             }
+            // The check allows this only for a static that has no module yet. The object needs some symbol to refer to.
+            if(std::holds_alternative<UndefinedSymbol>(s.location) && s.binding==SymbolBinding::Local && original.contribution_id.empty() && !original.absolute_value)
+                s.binding=SymbolBinding::External;
             if(std::holds_alternative<UndefinedSymbol>(s.location) && s.binding==SymbolBinding::Local)
                 refusal(id,"fold-local-dependency","Local dependency is outside this comparison unit");
             planned_symbols.emplace(id,std::move(s));

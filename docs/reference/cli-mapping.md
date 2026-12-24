@@ -112,7 +112,9 @@ Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis
 
 Names that share an address are true aliases here: library functions such as `free_` and `strdup_` have more than one name. They are all skipped, as in any names list. Add the ones you want as a [second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name). For a library function, add one name and let [link-aliases](#link-aliases) record the others.
 
-A row with `binding` for a symbol in the mapping changes its binding only when no module owns it and it is the only symbol at its address. It becomes a static only when the relocations that lead to it are all in one module. Otherwise the row is skipped.
+A row with `binding` for a symbol in the mapping changes its binding only when no module owns it and it is the only symbol at its address. Otherwise the row is skipped.
+
+A symbol is added as a static, or becomes one, only when the relocations that lead to its address are all in one module. In a file of name proposals, that module has to have the object that defines the static. Otherwise only that row is skipped. Until the static has a module of its own, [Export](../manual/project-exporting.md) writes it as an undefined external symbol. **Create module** gives it its module.
 
 A second name gets the allocation, kind, size and lead of the first. It is skipped when either name is a static, when the first name is not added, or in a COMDAT allocation, which has one external symbol.
 
