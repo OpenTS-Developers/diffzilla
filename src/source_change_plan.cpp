@@ -71,6 +71,18 @@ SourceWatchIndex index_source_watch(const std::vector<SourceWatchUnit>& units, s
     out.contents = cache.contents();
     return out;
 }
+std::vector<std::filesystem::path> changed_since_scan(const SourceWatchIndex& index, std::stop_token stop)
+{
+    std::vector<std::filesystem::path> out;
+    for (const auto& [key, file] : index.contents) {
+        if (stop.stop_requested()) break;
+        std::error_code time_error, size_error;
+        const auto written = std::filesystem::last_write_time(file.path, time_error);
+        const auto size = std::filesystem::file_size(file.path, size_error);
+        if (time_error || size_error || written != file.written || size != file.content.size) out.push_back(file.path);
+    }
+    return out;
+}
 SourceChangePlan plan_source_changes(const SourceWatchIndex& index, const std::vector<std::filesystem::path>& changed)
 {
     SourceChangePlan out;

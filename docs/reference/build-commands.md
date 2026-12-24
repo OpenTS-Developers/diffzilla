@@ -162,11 +162,11 @@ Settings saved by diffzilla 0.4.3 and earlier are read, and offered once in **Bu
 - **Debounce.** Changes are collected until the directories have been quiet for 750 ms. The output starts with the file that triggered the build.
 - **Ignored files.** Other files in the watched directories, including objects and PDBs that the build writes, start nothing.
 - **Unchanged files.** A file is compared with its content when the last automatic build started, or when it was first scanned. If it is the same, the change starts nothing. Of one group of changes, 512 files are compared; the others count as changed.
-- **During a build.** A change waits, and the command runs again after the build exits. The includes are scanned again after each build.
+- **During a build.** A change waits, and the command runs again after the build exits. This includes a file that had another content for a while and was changed back. If that file is not the source of an object, it starts one more build only. The includes are scanned again after each build.
 - **Macro includes.** An `#include` that uses a macro makes some inputs unknown, and the status says so. A changed C or C++ file that no unit reads still runs the command, with a note in the output.
 - **Lost notifications** run the command once.
 - **Limits.** At most 256 directories. Links and other aliases are not resolved.
-- **Stops** when the command, its approval, the open object or its paths change, when source paths or the source root in the diff settings change, and when approvals are forgotten. It also stops after three automatic builds in a row that were started only by files changed during the build before, if at least one file changed every time. A build that you start resets this count. Other mapping edits do not stop it. A change made while the mapping is busy runs after the mapping settles.
+- **Stops** when the command, its approval, the open object or its paths change, when source paths or the source root in the diff settings change, and when approvals are forgotten. It also stops with the third automatic build in a row that was started only by files changed during the build before, whichever files they are. A build started only by changes to the source files of objects does not count towards the three; the limit for all of them is ten. The last change is built before the trigger stops. A build that you start, or a change made while no build runs, resets both counts. Other mapping edits do not stop it. A change made while the mapping is busy runs after the mapping settles.
 
 ## Build output and Issues
 

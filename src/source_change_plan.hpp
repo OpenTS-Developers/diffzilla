@@ -32,13 +32,15 @@ struct SourceWatchIndex {
     // Existing directories holding an input or a shadow, for a watcher.
     std::vector<std::filesystem::path> directories;
     // What each file contained when it was scanned, by include_scan_key.
-    std::map<std::string, detail::FileContent> contents;
+    std::map<std::string, detail::IncludeScanCache::ReadFile> contents;
     // Distinct files read; a header shared by many units is read once.
     std::size_t scanned_files = 0;
 };
 // Scans every unit. Refusals and a stop request throw std::runtime_error;
 // nothing partial is returned.
 SourceWatchIndex index_source_watch(const std::vector<SourceWatchUnit>&, std::stop_token = {});
+// The files of the index that were written or deleted after the scan read them, by their time and size.
+std::vector<std::filesystem::path> changed_since_scan(const SourceWatchIndex&, std::stop_token = {});
 struct SourceChangePlan {
     // Units to rebuild in order: those creating a changed PCH come first, then
     // the units using it and the other affected units in index order.

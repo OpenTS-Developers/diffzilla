@@ -98,9 +98,10 @@ const IncludeDirectives& IncludeScanCache::read(const std::filesystem::path& fil
     const auto size = std::filesystem::file_size(file, error);
     if (!error && size > 64u * 1024 * 1024)
         throw std::runtime_error("The include scan met a file over 64 MiB: " + file.string());
+    const auto written = std::filesystem::last_write_time(file, error);
     std::ifstream input(file, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    if (input.is_open()) contents_.insert_or_assign(key, file_content(text));
+    if (input.is_open()) contents_.insert_or_assign(key, ReadFile{file, written, file_content(text)});
     IncludeDirectives out;
     for (std::size_t begin = 0; begin < text.size();) {
         auto end = text.find('\n', begin);

@@ -56,10 +56,16 @@ class IncludeScanCache
     bool exists(const std::filesystem::path&);
     const IncludeDirectives& read(const std::filesystem::path&, std::size_t& scanned);
     // By include_scan_key, for every file read.
-    const std::map<std::string, FileContent>& contents() const { return contents_; }
+    struct ReadFile {
+        std::filesystem::path path;
+        // Before the file was read, so a later change always has another time or size.
+        std::filesystem::file_time_type written;
+        FileContent content;
+    };
+    const std::map<std::string, ReadFile>& contents() const { return contents_; }
 
   private:
-    std::map<std::string, FileContent> contents_;
+    std::map<std::string, ReadFile> contents_;
     std::map<std::string, IncludeDirectives> files_;
     std::map<std::string, bool> exists_;
 };

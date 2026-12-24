@@ -494,6 +494,11 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     source_quiet_ = new QTimer(this);
     source_quiet_->setSingleShot(true);
     source_quiet_->setInterval(750);
+    // A file that a tool writes again is short or empty for a moment. That is not another version of it.
+    source_during_timer_ = new QTimer(this);
+    source_during_timer_->setSingleShot(true);
+    source_during_timer_->setInterval(100);
+    connect(source_during_timer_, &QTimer::timeout, this, &BuildPanel::check_changes_during_build);
     connect(source_quiet_, &QTimer::timeout, this, &BuildPanel::act_on_source_changes);
     connect(on_change_, &QCheckBox::toggled, this, &BuildPanel::set_source_watch);
     connect(this, &BuildPanel::finished, this, &BuildPanel::after_build);
@@ -869,7 +874,8 @@ void BuildPanel::build(build::BuildAction action)
     const bool automatic = property("automaticSourceBuild").toBool();
     // A build the user asks for shows the panel, so its output and any question are in view.
     if (!automatic) {
-        source_repeats_ = 0;
+        source_repeats_ = source_other_repeats_ = 0;
+        source_stop_reason_.clear();
         emit showRequested();
     }
     if (!project_ready_) {
@@ -953,6 +959,12 @@ void BuildPanel::build(build::BuildAction action)
         launch_ = std::move(launch);
         active_ = true;
         build_started_ = fs::file_time_type::clock::now();
+        if (!automatic) {
+            // The build reads the changes that no automatic build has started for yet.
+            for (const auto& path : source_changes_)
+                source_during_.emplace(detail::include_scan_key(path), path);
+            check_changes_during_build();
+        }
         pending_ = true;
         status_->setText("Preparing build: waiting for diff output readers…");
         update_actions();
@@ -1189,8 +1201,12 @@ void BuildPanel::stop_source_watch(const QString& why)
     source_outside_.clear();
     source_untrusted_outside_ = false;
     source_contents_.clear();
-    source_repeats_ = 0;
-    source_repeat_files_.clear();
+    source_repeats_ = source_other_repeats_ = 0;
+    source_middle_build_ = false;
+    source_during_.clear();
+    source_middle_.clear();
+    source_known_.clear();
+    source_during_timer_->stop();
     source_quiet_->stop();
     if (on_change_->isChecked()) {
         const QSignalBlocker blocker(on_change_);
@@ -1305,6 +1321,8 @@ void BuildPanel::source_scan_done(std::uint64_t generation)
         Qt::QueuedConnection);
     source_index_ = std::move(index);
     std::set<std::string> files, known, pending;
+    // Changed since the last automatic build started, and the watcher before this one did not say so.
+    std::vector<fs::path> missed;
     bool complete = true;
     for (const auto& unit : source_index_->units) {
         files.insert(unit.inputs.begin(), unit.inputs.end());
@@ -1312,6 +1330,8 @@ void BuildPanel::source_scan_done(std::uint64_t generation)
         known.insert(unit.pch_inputs.begin(), unit.pch_inputs.end());
         complete = complete && unit.complete;
     }
+    source_known_ = files;
+    source_known_.insert(known.begin(), known.end());
     // A file that a build started with has that content still; the scan came after the build.
     if (complete)
         std::erase_if(source_contents_,
@@ -1319,9 +1339,22 @@ void BuildPanel::source_scan_done(std::uint64_t generation)
     for (const auto& path : source_changes_)
         pending.insert(detail::include_scan_key(path));
     if (!source_untrusted_)
-        for (const auto& [key, content] : source_index_->contents)
-            if (!pending.contains(key))
-                source_contents_.emplace(key, content);
+        for (const auto& [key, file] : source_index_->contents)
+            if (!pending.contains(key) && !source_contents_.emplace(key, file.content).second &&
+                source_contents_.at(key) != file.content)
+                missed.push_back(file.path);
+    if (!missed.empty())
+        source_changed(std::move(missed), false);
+    // A file can also change after the scan read it and before the new watcher started.
+    source_worker_ = std::jthread([this, generation, index = source_index_](std::stop_token stop) {
+        auto late = build::changed_since_scan(*index, stop);
+        if (late.empty() || stop.stop_requested())
+            return;
+        QMetaObject::invokeMethod(this, [this, generation, late = std::move(late)]() mutable {
+            if (generation == source_generation_)
+                source_changed(std::move(late), false);
+        }, Qt::QueuedConnection);
+    });
     const auto* object = open_object();
     if (!active_ && (!state_ || !state_->keep_failure_message))
         status_->setText(QString("Watching %1 files in %2 folders for %3%4.")
@@ -1343,6 +1376,12 @@ void BuildPanel::source_changed(std::vector<fs::path> paths, bool untrusted)
         source_untrusted_outside_ = source_untrusted_outside_ || source_untrusted_;
         for (const auto& path : paths)
             source_outside_.insert(detail::include_scan_key(path));
+    } else {
+        for (const auto& path : paths)
+            if (auto key = detail::include_scan_key(path); source_known_.contains(key))
+                source_during_.emplace(std::move(key), path);
+        if (!source_during_.empty() && !source_during_timer_->isActive())
+            source_during_timer_->start();
     }
     if (source_untrusted_)
         source_changes_.clear();
@@ -1350,6 +1389,17 @@ void BuildPanel::source_changed(std::vector<fs::path> paths, bool untrusted)
         source_changes_.insert(source_changes_.end(), std::make_move_iterator(paths.begin()),
                                std::make_move_iterator(paths.end()));
     source_quiet_->start();
+}
+void BuildPanel::check_changes_during_build()
+{
+    std::size_t read = 0;
+    for (const auto& [key, path] : std::exchange(source_during_, {})) {
+        const auto before = source_contents_.find(key);
+        if (before == source_contents_.end() || ++read > 512)
+            continue;
+        if (const auto now = detail::read_file_content(path); now && now->size && before->second != *now)
+            source_middle_.insert(key);
+    }
 }
 void BuildPanel::act_on_source_changes()
 {
@@ -1372,11 +1422,16 @@ void BuildPanel::act_on_source_changes()
     }
     const auto changes = std::exchange(source_changes_, {});
     const auto outside = std::exchange(source_outside_, {});
+    const auto middle = std::exchange(source_middle_, {});
     const bool untrusted = std::exchange(source_untrusted_, false);
     bool by_build = !std::exchange(source_untrusted_outside_, false);
     // The files that differ from what the last automatic build started with, and what they contain now.
     std::map<std::string, fs::path> changed;
     std::map<std::string, std::optional<detail::FileContent>> contents;
+    std::set<std::string> own;
+    for (const auto& unit : source_index_->units)
+        own.insert(detail::include_scan_key(unit.source));
+    bool only_middle = !untrusted;
     QString reason;
     if (untrusted)
         reason = "Started because a folder notification could not be read; any watched file may have changed.";
@@ -1394,8 +1449,11 @@ void BuildPanel::act_on_source_changes()
             const auto now = contents.size() < 512 ? detail::read_file_content(path) : std::nullopt;
             contents.emplace(key, now);
             const auto before = source_contents_.find(key);
-            if (!now || before == source_contents_.end() || before->second != *now)
+            const bool differs = !now || before == source_contents_.end() || before->second != *now;
+            // A build that writes a file in steps ends with the content it started with. It costs one more build only.
+            if (differs || (middle.contains(key) && (own.contains(key) || !source_middle_build_)))
                 changed.emplace(key, path);
+            only_middle = only_middle && !differs;
         }
         std::vector<fs::path> paths;
         for (const auto& [key, path] : changed) {
@@ -1438,37 +1496,35 @@ void BuildPanel::act_on_source_changes()
         if (!plan.uncertain.empty())
             reason += " A macro #include leaves some inputs unknown, so the change may not affect the build.";
     }
-    // A build that writes one of its own inputs differently each time would start the next one without end.
-    constexpr int repeat_limit = 3;
-    std::set<std::string> files;
+    // A build that writes its own inputs differently each time would start the next one without end. Nothing says
+    // whether the build or the user changed a file during a build. An object's own source is most likely an edit.
+    constexpr int other_limit = 3, limit = 10;
+    source_middle_build_ = only_middle;
+    QStringList others, sources;
     for (const auto& [key, path] : changed)
-        files.insert(key);
-    if (by_build && source_repeats_ > 0) {
-        std::set<std::string> again;
-        std::ranges::set_intersection(files, source_repeat_files_, std::inserter(again, again.end()));
-        if (again.empty() && !untrusted)
-            source_repeats_ = 0;
-        else
-            files = std::move(again);
-    }
-    if (!by_build)
-        source_repeats_ = 0;
-    else if (source_repeats_ == repeat_limit) {
-        QStringList names;
-        for (const auto& key : files)
-            names.push_back(text(changed.at(key).filename()));
-        stop_source_watch(QString("Build when a source file changes stopped: every build changes %1 again.")
-                              .arg(names.isEmpty() ? QString("watched files") : names.mid(0, 4).join(", ").left(1024)));
-        update_actions();
-        return;
-    } else {
+        (own.contains(key) ? sources : others).push_back(text(path.filename()));
+    if (by_build) {
         ++source_repeats_;
-        source_repeat_files_ = std::move(files);
+        source_other_repeats_ += untrusted || !others.isEmpty();
+    } else
+        source_repeats_ = source_other_repeats_ = 0;
+    const bool last = source_other_repeats_ >= other_limit || source_repeats_ >= limit;
+    if (last) {
+        const auto names = others.isEmpty() ? sources : others;
+        const auto files = names.isEmpty() ? QString{} : QString(" (last: %1)").arg(names.mid(0, 4).join(", ").left(1024));
+        const auto reason_off = QString("Build when a source file changes is off now: watched files changed during %1 builds "
+                                        "in a row%2. If you change a file again, press Build.").arg(source_repeats_).arg(files);
+        // The change that is waiting is still built.
+        stop_source_watch({});
+        source_stop_reason_ = reason_off;
+        reason += "\n" + reason_off;
     }
     if (untrusted)
         source_contents_.clear();
     for (const auto& [key, content] : contents)
-        if (content)
+        if (last)
+            break;
+        else if (content)
             source_contents_.insert_or_assign(key, *content);
         else
             source_contents_.erase(key);
@@ -1480,13 +1536,23 @@ void BuildPanel::act_on_source_changes()
     setProperty("automaticSourceBuild", false);
     if (active_)
         output_->appendPlainText(reason);
-    else
+    else {
         // Nothing was built from these files.
         for (const auto& [key, path] : changed)
             source_contents_.erase(key);
+        if (!source_stop_reason_.isEmpty())
+            status_->setText(status_->text() + " " + std::exchange(source_stop_reason_, {}));
+    }
 }
 void BuildPanel::after_build()
 {
+    if (!source_stop_reason_.isEmpty()) {
+        // After everything that reads the build's own result.
+        QMetaObject::invokeMethod(this, [this, reason = std::exchange(source_stop_reason_, {})] {
+            if (!active_ && !source_index_ && !source_scan_)
+                status_->setText(status_->text() + " " + reason);
+        }, Qt::QueuedConnection);
+    }
     if (!source_index_ && !source_scan_)
         return;
     // A build may have changed which files the sources include.

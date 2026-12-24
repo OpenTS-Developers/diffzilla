@@ -135,6 +135,8 @@ class BuildPanel final : public QWidget
     void source_scan_done(std::uint64_t generation);
     void source_changed(std::vector<std::filesystem::path>, bool rescan);
     void act_on_source_changes();
+    // Records which files changed during a build now differ from what the build started with.
+    void check_changes_during_build();
     void after_build();
     QString root_;
     std::function<bool()> ready_;
@@ -195,9 +197,20 @@ class BuildPanel final : public QWidget
     bool source_untrusted_outside_ = false;
     // What each watched file contained when the last automatic build started, or when it was first scanned.
     std::map<std::string, detail::FileContent> source_contents_;
-    // Automatic builds in a row that only the build before each one caused, and the files that all of them changed.
-    int source_repeats_ = 0;
-    std::set<std::string> source_repeat_files_;
+    // Files changed since the running build started, and those that had another content for a while. The compiler may
+    // have read that content, so they need another build even when they are changed back.
+    std::map<std::string, std::filesystem::path> source_during_;
+    std::set<std::string> source_middle_;
+    // The last automatic build started only because of source_middle_.
+    bool source_middle_build_ = false;
+    QTimer* source_during_timer_ = nullptr;
+    // Every path that can change what the watched objects are built from.
+    std::set<std::string> source_known_;
+    // Automatic builds in a row that only changes during the build before each one caused, and how many of them were
+    // caused by more than the objects' own source files.
+    int source_repeats_ = 0, source_other_repeats_ = 0;
+    // Why the watch is off, for the status after the last build it started.
+    QString source_stop_reason_;
     std::filesystem::file_time_type build_started_{}, build_ended_{};
 };
 } // namespace diffzilla::gui
