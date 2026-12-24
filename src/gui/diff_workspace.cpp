@@ -158,6 +158,17 @@ class ReviewReasonDelegate final : public QStyledItemDelegate
   private:
     QTreeWidget& rows_;
 };
+// The names get the width that they need as long as the reason keeps two fifths of a new window. A name that is cut
+// off then has a tooltip, and the columns can be dragged.
+void leave_room_for_reasons(QTreeWidget& rows)
+{
+    const int room = (ui::wide_review_width - ui::panel_margins.left() - ui::panel_margins.right() - rows.columnWidth(2) - rows.columnWidth(3)) * 3 / 5;
+    const int first = rows.columnWidth(0), second = rows.columnWidth(1);
+    if (first + second <= room) return;
+    const int narrow = std::min({first, second, room / 2});
+    rows.setColumnWidth(0, first <= second ? narrow : room - narrow);
+    rows.setColumnWidth(1, first <= second ? room - narrow : narrow);
+}
 // "3 symbols and 12 relocations", "1 relocation" or "0 symbols": what Add to module adds.
 QString review_count_text(qsizetype symbols, qsizetype relocations, qsizetype constants = 0)
 {
@@ -2513,7 +2524,8 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                         row->setCheckState(0, group_state(*group));
                 }
             }
-            rows->setWordWrap(true);
+            // Only the reason goes over several lines. A long name is cut at its end instead of behind its first word.
+            rows->setWordWrap(false);
             rows->setUniformRowHeights(false);
             // Relocation rows are laid out when their symbol is opened.
             rows->expandToDepth(0);
@@ -2521,6 +2533,8 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             fit_columns_once(*rows, {2, 3});
             for (int column = 0; column < 2; ++column)
                 fit_name_column(*rows, column);
+            leave_room_for_reasons(*rows);
+            rows->setMinimumHeight(rows->fontMetrics().height() * ui::names_review_min_rows * 3);
             auto *counts_line = new QLabel(dialog);
             counts_line->setObjectName("workspaceCreateModuleCounts");
             counts_line->setTextFormat(Qt::PlainText);

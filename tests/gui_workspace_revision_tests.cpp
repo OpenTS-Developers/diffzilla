@@ -2184,11 +2184,12 @@ class GuiWorkspaceRevisionTests final : public QObject
     void create_module_lists_the_constants_without_a_name()
     {
         // The last text of your object is used only by a function that the original does not have.
-        const auto code = [](bool unused) {
+        const std::string long_name = "W?Read_Scenario_And_Everything_That_Belongs_To_It$:HouseClass$n(pn$CCFileClass$$ipnxa)v";
+        const auto code = [&](bool unused) {
             testing::LeadCodeFixture f;
             for (const char c : std::string_view("one\0two\0six\0", 12)) f.constant_bytes.push_back(static_cast<std::byte>(c));
             const auto use = [&](std::uint32_t offset) { f.code({0x68}); f.address(testing::LeadCodeFixture::constants + offset); };
-            f.name("first_"); use(0); use(4); f.code({0xb0, 0, 0xc3});
+            f.name(long_name); use(0); use(4); f.code({0xb0, 0, 0xc3});
             if (unused) { f.name("unused_"); use(8); f.code({0xc3}); }
             return f;
         };
@@ -2216,6 +2217,7 @@ class GuiWorkspaceRevisionTests final : public QObject
         auto *action = window.findChild<QAction *>("workspaceTreeCreateModule");
         // Opens the review, sets the ticks of the ranges, and confirms.
         QStringList seen, buttons;
+        bool readable = false;
         const auto review = [&](bool first, bool second) {
             seen.clear();
             buttons.clear();
@@ -2233,6 +2235,9 @@ class GuiWorkspaceRevisionTests final : public QObject
                         ranges << *at;
                         seen << (*at)->text(1) + "|" + ((*at)->checkState(0) == Qt::Checked ? "ticked" : "unticked") + "|" + (*at)->text(4).section(':', 0, 0);
                     }
+                // However long the names are, the window opens with room for the reasons.
+                readable = table->columnViewportPosition(4) + dialog->width() / 4 <= table->viewport()->width()
+                    && table->topLevelItem(0)->child(0)->toolTip(1).contains(QString::fromStdString(long_name));
                 buttons << button->text();
                 if (ranges.size() == 2) {
                     ranges[0]->setCheckState(0, first ? Qt::Checked : Qt::Unchecked);
@@ -2253,6 +2258,7 @@ class GuiWorkspaceRevisionTests final : public QObject
         QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled(), 15000);
         review(false, false);
         QCOMPARE(seen, ranges);
+        QVERIFY2(readable, "the reasons are outside the window");
         QCOMPARE(buttons, QStringList({"Create module with 1 symbol and 1 range of constants", "Create module with 1 symbol"}));
         QTRY_COMPARE_WITH_TIMEOUT(session.info().contribution_count, std::size_t(1), 15000);
 
