@@ -65,6 +65,7 @@ struct WatcomFlatSymbol {
     std::uint32_t offset;
     bool code;
     std::string name;
+    bool is_static = false;
 };
 // The DWARF that WLINK 11 writes, in its ELF file: one module, with the linker's own four kinds of entry.
 inline constexpr std::string_view wlink_abbreviations("\x01\x11\x01\x03\x08\0\0"
@@ -85,7 +86,7 @@ inline std::vector<std::byte> watcom_dwarf_block(std::string_view module, const 
     for (const auto& symbol : symbols) {
         append(unit, symbol.code ? 3 : 4, 1);
         append(unit, symbol.offset, 4);
-        append(unit, 1, 1);
+        append(unit, symbol.is_static ? 0 : 1, 1);
         append(unit, symbol.name);
         append(unit, 0, 1);
     }

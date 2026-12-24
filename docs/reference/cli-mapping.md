@@ -107,6 +107,7 @@ Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis
 | Formats | Version 3.0 of Watcom's format, as WLINK 10.x writes it, and the DWARF 2 that WLINK 11 writes when the objects have no DWARF. DWARF from a compiler, overlays and DOS executables are refused. |
 | Name | The linkage name, as in the objects. |
 | Kind | The linker's mark for code. Its mark for data counts only outside executable sections, because WLINK also puts it on the jumps to imported functions. Any other symbol follows the rule for a row with no `kind`. The linker marks everything in a code segment as code, so a table there, such as a string table, becomes a function. |
+| Binding | `local` for a symbol that the linker marks as a static. Any other row has no `binding`. |
 | Size | None. The information has no sizes. |
 | Executable | The names must be in the original of the mapping. Names from another executable are refused. |
 

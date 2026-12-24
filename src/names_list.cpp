@@ -413,6 +413,7 @@ NamesListFile executable_names(std::string_view text, const NamesListLimits& lim
             row.line = i + 1;
             row.address = image.image_base() + rva;
             row.name = symbol.name;
+            if (symbol.is_static) row.binding = SymbolBinding::Local;
             if (symbol.code) row.kind = SymbolKind::Function;
             // The linker marks its import jumps as data, so in code the section decides.
             else if (symbol.data && !executable(rva)) row.kind = SymbolKind::Data;
@@ -697,7 +698,6 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         }
         if(error)comparison_issue=file.comparison_root+" has no readable object list. Restore access to that folder and export name proposals again.";
     }
-    std::size_t function_rows = 0, outside = 0, both = 0;
     // Name proposals leave every replacement unticked. A review has its own choice for each, so it shows them all the
     // same, unless another row wants the address or the name.
     std::unordered_map<std::uint64_t, std::size_t> address_rows;
@@ -711,6 +711,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         return plan.replacement_review && !file.comparison_mapping_guard.empty() && row.second_name_of.empty() && row.current && !row.current->empty() && *row.current != row.name
             && address_rows[row.address] == 1 && name_rows[row.name] == 1;
     };
+    std::size_t function_rows = 0, outside = 0, both = 0;
     std::vector<std::string> both_shown;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {
         if ((i & 4095) == 0) detail::task_checkpoint(control);

@@ -983,6 +983,7 @@ TEST_CASE(reads_names_from_watcom_debug_information)
              file.rows[2].address == testing::names_base + 0x2010 && file.rows[2].kind == SymbolKind::Data &&
              file.rows[3].address == testing::names_base + 0x3010 && !file.rows[3].kind,
          "Debug symbols became wrong rows");
+    need(!file.rows[0].binding && file.rows[1].binding == SymbolBinding::Local && !file.rows[2].binding, "The linker's mark for a static was lost");
     need(file.rejected.size() == 6 && file.rejected[0].line == 5 && file.rejected[0].reason.find("in no section") != std::string::npos &&
              file.rejected[3].reason.find("no name") != std::string::npos && file.rejected[4].reason.find("printable") != std::string::npos &&
              file.rejected[5].reason.find("printable") != std::string::npos,
@@ -992,6 +993,7 @@ TEST_CASE(reads_names_from_watcom_debug_information)
     need(plan.counts.added == 4 && plan.counts.skipped == 6, "The executable's names were not planned");
     apply_names_list(project, plan);
     need(named(project, "second_") && named(project, "second_")->kind == SymbolKind::Function &&
+             named(project, "second_")->binding == SymbolBinding::Local && named(project, "_table")->binding == SymbolBinding::External &&
              named(project, "_buffer")->rva == Rva{0x3010},
          "The executable's names were not added");
     need(plan_names_list(project, image, file, "names.exe").empty(), "Reading the names again changes the mapping");
@@ -1013,12 +1015,13 @@ TEST_CASE(reads_names_from_the_dwarf_that_wlink_writes)
 {
     // Offsets count from the first section, across all of them.
     const auto text = executable(testing::watcom_dwarf_block("a.cpp", {
-        {names_function(0) - 0x1000, true, "W?first$n()v"}, {0x1010, false, "_table"}, {0x2010, false, "_buffer"}, {0x800, true, "_gap"}}));
+        {names_function(0) - 0x1000, true, "W?first$n()v"}, {0x1010, false, "_table"}, {0x2010, false, "_buffer", true}, {0x800, true, "_gap"}}));
     const auto file = parse_names_list(text);
     need(file.rows.size() == 3 && file.rows[0].address == testing::names_base + names_function(0) &&
              file.rows[0].kind == SymbolKind::Function && file.rows[1].address == testing::names_base + 0x2010 &&
              file.rows[1].kind == SymbolKind::Data && file.rows[2].address == testing::names_base + 0x3010,
          "WLINK's DWARF gave wrong rows");
+    need(!file.rows[1].binding && file.rows[2].binding == SymbolBinding::Local, "A static in WLINK's DWARF was lost");
     need(file.rejected.size() == 1 && file.rejected[0].line == 4, "A name between two sections was accepted");
     // A compiler's DWARF has other kinds of entry.
     refused_for("compiler wrote", [] {

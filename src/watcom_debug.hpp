@@ -15,6 +15,7 @@ struct DebugSymbol {
     std::uint32_t offset = 0;
     std::uint16_t module = 0; // index into modules
     bool code = false, data = false; // neither when the linker did not know
+    bool is_static = false;          // no other module can use it
     std::string name;                // the linkage name
 };
 struct DebugInfo {

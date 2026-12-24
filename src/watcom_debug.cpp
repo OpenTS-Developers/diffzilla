@@ -174,7 +174,7 @@ DebugInfo read_dwarf(std::span<const std::byte> file, std::size_t symbol_limit, 
             need(out.symbols.size() < symbol_limit, "it has too many symbols");
             DebugSymbol symbol;
             symbol.offset = at.integer(4);
-            at.skip(1); // whether other modules can use it
+            symbol.is_static = !at.integer(1);
             symbol.module = *module;
             symbol.code = kind->second == Entry::Code;
             symbol.data = kind->second == Entry::Data;
@@ -230,6 +230,7 @@ DebugInfo read_debug_info(std::span<const std::byte> file, std::size_t symbol_li
         symbol.segment = static_cast<std::uint16_t>(at.integer(2));
         symbol.module = static_cast<std::uint16_t>(at.integer(2));
         const auto kind = at.integer(1);
+        symbol.is_static = kind & 1;
         symbol.data = kind & 2;
         symbol.code = kind & 4;
         symbol.name = at.name();
