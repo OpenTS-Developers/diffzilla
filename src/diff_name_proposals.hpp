@@ -40,6 +40,7 @@ struct NameProposal {
     SymbolBinding binding = SymbolBinding::External;
     std::optional<std::uint64_t> size; // Of data, and only if an object states it.
     std::string second_name_of;
+    bool at_start = false; // A relocation without an addend leads to it, so its start does not depend on where a member is.
 };
 // These are candidates, not edits. The original's decoded field, never a COFF offset, gives the address.
 std::vector<NameProposal> name_proposals(const SymbolInput&, const SymbolInput&, const Result&,

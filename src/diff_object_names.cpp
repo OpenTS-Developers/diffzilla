@@ -1087,6 +1087,25 @@ void settle_definitions(const ProjectReadView& model, std::vector<NameProposal>&
         row.action = NameProposal::Action::Conflict;
         row.conflict = std::move(reason);
     };
+    // The original has what your object gives this data at first, and that is enough to tell it from other data.
+    const auto same_contents = [&](std::span<const std::pair<std::size_t, std::size_t>> places, std::uint32_t rva) {
+        return std::ranges::any_of(places, [&](const auto& place) {
+            const auto [n, i] = place;
+            const auto& symbol = objects[n].object->symbols()[i];
+            const auto input = read_rebuilt_symbol(*objects[n].object, i, control);
+            if (input.bytes.empty() || !symbol.section || !image.file_offset(Rva{rva}, input.bytes.size())) return false;
+            const auto linked = linked_bytes(*objects[n].object, *symbol.section, input.address, input.bytes.size());
+            const auto original = image.read(Rva{rva}, input.bytes.size());
+            std::size_t same = 0, set = 0; // And the ones that aren't zero.
+            for (std::size_t k = 0; k < original.size(); ++k) {
+                if (linked[k]) continue;
+                if (original[k] != input.bytes[k]) return false;
+                ++same;
+                set += original[k] != std::byte{};
+            }
+            return same >= located_name_bytes && set >= 4;
+        });
+    };
     // Names that an object gives one place belong together at one address.
     std::map<std::uint32_t, std::vector<NameProposal*>> at;
     for (auto& row : rows) if (row.source != NameProposal::Source::Definition) at[row.rva].push_back(&row);
@@ -1131,6 +1150,12 @@ void settle_definitions(const ProjectReadView& model, std::vector<NameProposal>&
             const auto input = read_rebuilt_symbol(*objects[n].object, i, control);
             const bool same = input.bytes.empty() || (image.file_offset(Rva{row.rva}, input.bytes.size()) && std::ranges::equal(image.read(Rva{row.rva}, input.bytes.size()), input.bytes));
             if (!same) conflict(row, "The original has another constant there, and the name " + row.proposed + " is made from the contents of yours.");
+        }
+        // In another version a member can be at another offset, and then all relocations to it give the same wrong start.
+        // Something in the mapping that starts there confirms it.
+        if (row.ticked && !mapped.contains(row.rva) && row.source == NameProposal::Source::Relocation && row.kind == SymbolKind::Data && !row.at_start
+            && !same_contents(row.binding == SymbolBinding::Local ? definitions.local : definitions.external, row.rva)) {
+            conflict(row, "The matching functions use only parts of " + row.proposed + ", never its start. If a part is at another offset in the original, this address is wrong.");
         }
         if (row.source == NameProposal::Source::Definition || row.kind != SymbolKind::Data || row.size || !row.second_name_of.empty()) continue;
         std::optional<std::uint64_t> size;

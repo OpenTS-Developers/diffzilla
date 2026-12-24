@@ -142,6 +142,7 @@ std::vector<NameProposal> name_proposals(const SymbolInput& original, const Symb
         row.rva = rva; row.proposed = field.target_name;
         row.kind = (section->characteristics & 0x20000000u) ? SymbolKind::Function : SymbolKind::Data;
         row.occurrences = 1;
+        row.at_start = field.addend == 0;
         row.binding = field.coff_target_own_static ? SymbolBinding::Local : SymbolBinding::External;
         if(prior!=originals.end() && !original.references[prior->second].native_target.empty())
             row.prior_targets.push_back({original.references[prior->second].native_target,static_cast<std::uint32_t>(operand.original_address-image.image_base())});
@@ -202,6 +203,7 @@ std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameP
             continue;
         }
         auto& existing = rows[it->second]; existing.occurrences += row.occurrences;
+        existing.at_start = existing.at_start || row.at_start;
         if (row.source == NameProposal::Source::Relocation) existing.source = row.source;
         if (definition) {
             if (existing.size != row.size) {

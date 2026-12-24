@@ -301,6 +301,26 @@ TEST_CASE(helpers_of_the_compiler_confirm_nothing) {
             need(f.row(plan, name).ticked == !helpers, std::string(name) + (helpers ? " was ticked" : " was not ticked: " + f.row(plan, name).conflict));
     }
 }
+TEST_CASE(a_variable_needs_a_relocation_to_its_start_or_its_contents) {
+    enum class Case { Start, Part, Contents, Mapped };
+    for (const auto kind : {Case::Start, Case::Part, Case::Contents, Case::Mapped}) {
+        LocateFixture f; f.prepare(); f.original.function("big", "_big", 0x1100);
+        const unsigned addend = kind == Case::Start ? 0 : 8;
+        f.original.put_word(0x1100 + 24, f.original.base() + 0x3180 + addend);
+        const auto contents = body({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16});
+        const auto zeros = body({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        if (kind == Case::Contents) f.place(0x3180, contents);
+        if (kind == Case::Mapped) f.original.data("data", "dword_403180", 0x3180, 4);
+        auto text = f.code(0x11, f.more); text[24] = std::byte(addend);
+        testing::PdbDiffFixture::write(f.objects / "yours.obj", coff({{".text", text, text_flags, {{18, 0, rel32}, {24, 1, dir32}}},
+                                                                      {".data", kind == Case::Contents ? contents : zeros, data_flags, {}}},
+            {{"_unknown", 0, 0, external, function_type}, {"_options", 0, 2, external}, {"_big", 0, 1, external, function_type}}));
+        f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_options");
+        need(row.rva == 0x3180 && row.ticked == (kind != Case::Part) && row.selectable, "The start of a variable was judged wrongly: " + row.conflict);
+        if (kind == Case::Part) need(row.conflict.find("only parts of _options") != std::string::npos, "The reason is wrong: " + row.conflict);
+    }
+}
 TEST_CASE(a_disagreement_about_one_address_unticks_every_side) {
     // Two of three functions that are alike put _shared at one address, and the third puts it at another.
     LocateFixture f; f.original.project.symbols.clear();
