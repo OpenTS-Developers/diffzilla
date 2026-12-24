@@ -3372,7 +3372,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             }
         }
     }
-    const auto static_place = [&](std::size_t at, std::string_view name, const StaticName& mapped, std::string_view module) -> StaticPlace {
+    const auto static_place = [&](std::size_t at, const StaticName& mapped, std::string_view module) -> StaticPlace {
         using State = StaticPlace::State;
         const auto& input = inputs[at];
         if (!module.empty()) {
@@ -3401,14 +3401,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::map<std::pair<std::size_t, std::string_view>, StaticPlace> unowned_places;
     const auto unowned_place = [&](std::size_t at, std::string_view name, const StaticName& mapped) -> const StaticPlace& {
         const auto [found, added] = unowned_places.try_emplace({at, name});
-        if (added) found->second = static_place(at, name, mapped, {});
+        if (added) found->second = static_place(at, mapped, {});
         return found->second;
     };
     const auto other_static_of = [&](std::size_t at) -> OtherStatic {
         return [&, at](std::string_view name, std::string_view module) {
             const auto found = static_names.find(name);
             if (found == static_names.end()) return StaticPlace{};
-            return module.empty() ? unowned_place(at, found->first, found->second) : static_place(at, found->first, found->second, module);
+            return module.empty() ? unowned_place(at, found->first, found->second) : static_place(at, found->second, module);
         };
     };
     for (std::size_t visit = 0; visit < inputs.size(); ++visit) {

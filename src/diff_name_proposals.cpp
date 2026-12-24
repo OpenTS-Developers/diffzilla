@@ -300,8 +300,8 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
             if (users.empty()) continue;
             const auto owner = contributions.find(reference.contribution_id);
             if (owner == contributions.end()) continue;
-            const auto named = info->intended_target ? info->intended_target : reference.observed_target;
-            if (named) if (const auto found = users.find(named->value); found != users.end()) found->second.insert(owner->second->module_id);
+            const auto destination_used = info->intended_target ? info->intended_target : reference.observed_target;
+            if (destination_used) if (const auto found = users.find(destination_used->value); found != users.end()) found->second.insert(owner->second->module_id);
             // A relocation can lead to a part of the symbol that the mapping has there.
             if (const auto target = by_id.find(reference.target_id); target != by_id.end() && target->second->rva)
                 if (const auto found = users.find(target->second->rva->value); found != users.end()) found->second.insert(owner->second->module_id);
