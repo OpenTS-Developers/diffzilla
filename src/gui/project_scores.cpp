@@ -687,8 +687,9 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
                 if (!symbol.isEmpty()) {
                     // The mapping no longer has the symbol, or another object defines it now.
                     const auto original = mapped.constFind(symbol);
-                    if (original == mapped.cend() || (defined.contains(symbol) && (aside || !defined_before.contains(symbol)))) {
-                        frame.set_aside.push_back({row, group});
+                    const bool twice = aside ? aside->defined_twice : defined_before.contains(symbol);
+                    if (original == mapped.cend() || (defined.contains(symbol) && !twice)) {
+                        frame.set_aside.push_back({row, group, twice});
                         continue;
                     }
                     row["original_name"] = text((*original)->name);

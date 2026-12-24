@@ -124,6 +124,8 @@ struct ImageDiffFrame {
     struct SetAsideRow {
         QJsonObject row;
         QString group;
+        // Another object already defined the symbol while the mapping had it.
+        bool defined_twice = false;
     };
     std::vector<SetAsideRow> set_aside;
 };
