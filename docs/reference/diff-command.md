@@ -28,7 +28,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | `--image EXE` | All; optional for PS and PA | The original executable. For packages it verifies the original image identity and the initialized bytes used. In a package of a Watcom project, constants without a name match by their contents only with it; without it they differ, and a note says so. A package has only the mapping's relocations, so a constant that has none differs too. | |
 | `--target saved\|package:DIR` | S, A, PS, PA | `package:DIR` reads an export package instead of a project. | `saved` |
 | `--symbol ID_OR_LINKAGE` | S, O, PS, L | A stable symbol ID or a raw linkage name that only one symbol has. In packages, a package symbol or emission ID. | |
-| `--module NAME_OR_ID` | S, O | Narrows a linkage-name lookup. Packages refuse it. | |
+| `--module NAME_OR_ID` | S, O | Narrows a linkage-name lookup. Without it, `--rebuilt-object` decides between modules that have a symbol of the same name, by the module's object path. Packages refuse it. | |
 | `--unit NAME_OR_ID` | S, A, PS, PA, L | The comparison unit, by ID or unique name. In A, PA and L, compares one unit instead of `--all`. | |
 | `--all` | A, PA, L | Every unit. | |
 | `--rebuilt-object OBJ_OR_LIB` | S, A with `--unit`, I, PS, PA with `--unit` | One rebuilt object or library. Overrides the unit's configured object path. | The configured path |

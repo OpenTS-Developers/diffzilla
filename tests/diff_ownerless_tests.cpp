@@ -3254,6 +3254,26 @@ TEST_CASE(reasons_about_statics_have_no_module_name)
     need(reasons.find("The unit module") == std::string::npos, "A reason has the name of a module", &row(report, "_pointer"));
 }
 // The original's call has no relocation in the mapping, so only its address says what it calls.
+TEST_CASE(the_object_chooses_between_statics_of_one_name)
+{
+    TwoHelpers world;
+    auto& original = world.original;
+    original.function("help-b", "_help", 0x1050, 12);
+    original.symbol("help-b").binding = SymbolBinding::Local;
+    world.fixture.own("help", "first", "a.obj", SectionKind::Code);
+    world.fixture.own("help-b", "second", "sub/b.obj", SectionKind::Code);
+    world.save("same-name", {{"a.obj", TwoHelpers::object("_f", 7)}, {"b.obj", TwoHelpers::object("_g", 9)}, {"c.obj", TwoHelpers::object("_h", 9)}});
+    fs::create_directories(world.objects / "sub");
+    fs::rename(world.objects / "b.obj", world.objects / "sub" / "b.obj");
+    const auto start = [&](const fs::path& object) {
+        return cli_json(world.fixture.scratch, world.root, {"--symbol", "_help", "--rebuilt-object", object.string()}).at("target_rva").get<std::uint32_t>();
+    };
+    need(start(world.objects / "a.obj") == 0x1040 && start(world.objects / "sub" / "b.obj") == 0x1050, "Another module's symbol was compared", nullptr);
+    const auto other = diffzilla::spec::run_cli(world.fixture.scratch, {"diff", (world.root / "project").string(), "--image", (world.root / "original.exe").string(),
+        "--symbol", "_help", "--rebuilt-object", (world.objects / "c.obj").string()});
+    need(other.status != 0 && other.output.find("Several modules have a symbol with this name. Choose the module, or the symbol by its ID") != std::string::npos,
+         "An object of neither module chose a symbol: " + other.output);
+}
 TEST_CASE(a_call_to_a_static_of_another_module_says_why_it_differs)
 {
     OwnStatics fixture;

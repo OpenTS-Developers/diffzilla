@@ -531,7 +531,7 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
             if (symbol.name != selector || !symbol.rva || symbol.contribution_id.empty()) continue;
             const auto* owner = find(model, model.contributions(), symbol.contribution_id);
             if (!owner || (!module.empty() && owner->module_id != module)) continue;
-            if (selected) throw ValidationError("Ambiguous mapped linkage name; select a stable symbol ID");
+            if (selected) throw ValidationError("Several modules have a symbol with this name. Choose the module, or the symbol by its ID");
             selected = &symbol;
         }
     }

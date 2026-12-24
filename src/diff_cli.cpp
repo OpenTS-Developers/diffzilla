@@ -1229,6 +1229,47 @@ int run_no_module_diff_cli(const ProjectReadView& model, const PeImage& image, c
     context["stranded_object_decisions"] = stranded_json(decisions, unit, identity, member);
     return print_diff(target,base,result,shown_options,output,std::move(context),&binding,model.toolchain());
 }
+// Several modules can have a symbol of one name, such as a static. The object to compare is the object of one of them.
+StableId module_of_object(const ProjectReadView& model, std::string_view name, const std::filesystem::path& object)
+{
+    std::set<StableId> modules;
+    for (const auto& symbol : model.symbols()) {
+        if (symbol.id == name) return {};
+        if (symbol.name != name || !symbol.rva || symbol.contribution_id.empty()) continue;
+        for (const auto& contribution : model.contributions())
+            if (contribution.id == symbol.contribution_id) modules.insert(contribution.module_id);
+    }
+    if (modules.size() < 2) return {};
+    const auto parts = [](const std::filesystem::path& file) {
+        std::vector<std::string> out;
+        for (const auto& part : file.lexically_normal()) {
+            const auto text = part.generic_u8string();
+            auto& lower = out.emplace_back(reinterpret_cast<const char*>(text.data()), text.size());
+            for (auto& c : lower) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        }
+        return out;
+    };
+    const auto given = parts(std::filesystem::absolute(object));
+    // The configured path decides. Without one, the longest recorded path that the object's path ends with.
+    StableId found;
+    std::size_t longest = 0;
+    bool several = false;
+    for (const auto& module : modules) {
+        const auto configured = diff::configured_object_path(model, module);
+        std::vector<std::string> recorded;
+        if (configured) recorded = parts(std::filesystem::absolute(*configured));
+        if (recorded != given) {
+            const auto object_path = resolve_comparison_unit(model, module).object_path;
+            recorded = parts(path(object_path));
+            if (object_path.empty() || recorded.size() > given.size() || !std::equal(recorded.rbegin(), recorded.rend(), given.rbegin())) continue;
+        } else recorded.push_back({});
+        if (recorded.size() < longest) continue;
+        several = recorded.size() == longest;
+        longest = recorded.size();
+        found = module;
+    }
+    return several ? StableId{} : found;
+}
 int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::string,std::string>& options)
 {
     const auto output = output_options(options,true);
@@ -1244,6 +1285,8 @@ int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::st
     }
     const auto image = load_pe(path(options.at("--image")));
     const auto model = ProjectReadView::retain(ProjectRevision(snapshot)); Listing listing(model,&image);
+    if (module.empty() && !options.contains("--unit") && options.contains("--rebuilt-object"))
+        module = module_of_object(model, options.at("--symbol"), path(options.at("--rebuilt-object")));
     if (module.empty() && !options.contains("--unit")) {
         // Decided once: the named index a comparison with no module builds keeps it.
         auto ownership = std::make_shared<const detail::NameOwnership>(model);

@@ -991,6 +991,7 @@ diff_own.objects_folder_move_keeps_relative_mark	*	core
 diff_own.own_csv_round_trip_helpers_and_rekey	*	core
 diff_own.reviewed_object_path_rekey_is_one_undo_step	*	core
 diff_own_workflow	*	core
+diff_ownerless.the_object_chooses_between_statics_of_one_name	*	core
 diff_ownerless.a_call_to_a_static_of_another_module_says_why_it_differs	*	core
 diff_ownerless.a_comdat_copied_into_two_objects_counts_its_best_copy_once	*	core
 diff_ownerless.a_decision_kept_for_an_object_never_redirects_a_name_a_module_owns	*	core
