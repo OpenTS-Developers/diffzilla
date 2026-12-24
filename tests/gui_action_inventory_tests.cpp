@@ -2714,6 +2714,8 @@ class ActionInventoryTests final : public QObject
                                        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
                                        if (!dialog)
                                            return;
+                                       // The buttons for the selected rows need a selection.
+                                       if (auto *listed = dialog->findChild<QTableWidget *>("applyNamesRows")) listed->selectRow(0);
                                        observe(inventory, *dialog, "apply-names-dialog");
                                        reviewed = true;
                                        dialog->reject();

@@ -68,7 +68,7 @@ A function that has no row has no similar code in the original, or your objects 
 
 1. In the comparison workspace, choose **Options…** and tick **Find similar code for functions with no pair**.
 2. Choose **Compare everything** and open an object.
-3. Choose **Apply names in the mapping…**. **Details** says how a name was found, or why it isn't ticked.
+3. Choose **Apply names in the mapping…**. **Details** says how a name was found, or why it isn't ticked. The filter and a click on a column title help to find rows, and **Tick selected** ticks several rows together.
 4. Apply the names, then choose **Create module…**.
 
 ## From the command line

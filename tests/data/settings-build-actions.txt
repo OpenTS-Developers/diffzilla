@@ -15,3 +15,6 @@ linked	menu/File	action	linkedDiffSettingsAction	Settings…		1	1
 original-pair	control	button	originalPairSettings	Settings…		1	1
 mapper	menu/File	action	mapperImportNamesList	Import names list…		1	1
 mapper	menu/File	action	mapperQuitAction	Quit	Ctrl+Q	1	1
+apply-names-dialog	control	field	applyNamesFilter			1	1
+apply-names-dialog	control	button	applyNamesTick	Tick selected		1	1
+apply-names-dialog	control	button	applyNamesUntick	Untick selected		1	1

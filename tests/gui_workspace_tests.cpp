@@ -4174,6 +4174,42 @@ class GuiWorkspaceTests final : public QObject
         QVERIFY(names->columnWidth(3) >= names->fontMetrics().horizontalAdvance(QString::fromStdString(plan.rows[1].proposed)));
         const ApplyNamesDialog plain(plan, 0x400000, std::span(all).first(1));
         QVERIFY(plain.findChild<QTableWidget*>("applyNamesRows")->isColumnHidden(5));
+        // The filter, the selection and the order.
+        plan.rows[0].rva = 0x2000;
+        plan.rows[0].rebinds = std::make_shared<const std::vector<StableId>>(10);
+        plan.rows[2].rebinds = std::make_shared<const std::vector<StableId>>(9);
+        ApplyNamesDialog tools(plan, 0x400000, all);
+        auto* table = tools.findChild<QTableWidget*>("applyNamesRows");
+        auto* filter = tools.findChild<QLineEdit*>("applyNamesFilter");
+        auto* tick = tools.findChild<QPushButton*>("applyNamesTick");
+        auto* untick = tools.findChild<QPushButton*>("applyNamesUntick");
+        QVERIFY(filter && tick && untick && !tick->isEnabled() && !untick->isEnabled());
+        filter->setText("XXXX");
+        for (int n = 0; n < 5; ++n) QCOMPARE(table->isRowHidden(n), n != 4);
+        table->selectAll();
+        QVERIFY(tick->isEnabled() && untick->isEnabled());
+        untick->click();
+        QCOMPARE(tools.ticked().size(), std::size_t{4});
+        tick->click();
+        QCOMPARE(tools.ticked().size(), std::size_t{5});
+        filter->clear();
+        table->selectAll();
+        untick->click();
+        QVERIFY(tools.ticked().empty());
+        table->selectRow(1);
+        tick->click();
+        QCOMPARE(tools.ticked(), std::vector<std::size_t>{1});
+        auto* header = table->horizontalHeader();
+        header->setSortIndicator(4, Qt::DescendingOrder);
+        QCOMPARE(table->item(0, 4)->text(), QString("10"));
+        QCOMPARE(table->item(1, 4)->text(), QString("9"));
+        QCOMPARE(tools.ticked(), std::vector<std::size_t>{1});
+        header->setSortIndicator(1, Qt::DescendingOrder);
+        QCOMPARE(table->item(0, 1)->text(), QString("0x00402000"));
+        // The filter still hides the same rows after the order changes.
+        filter->setText("_plain");
+        header->setSortIndicator(1, Qt::AscendingOrder);
+        for (int n = 0; n < 5; ++n) QCOMPARE(table->isRowHidden(n), !table->item(n, 3)->text().contains("_plain") && !table->item(n, 5)->text().contains("_plain"));
     }
     void apply_names_from_object_notes_refreshes_all_sizes_without_reads()
     {
