@@ -820,7 +820,7 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
     const auto diagnose = [&](const Reference& field, std::string_view reason) {
         if (input.diagnostics.size() < 256) input.diagnostics.push_back(std::string(reason) + ": " + field.native_id);
     };
-    std::unordered_set<std::string_view> defined_members, active_ids;
+    std::unordered_set<std::string_view> defined_members, members_elsewhere, active_ids;
     std::vector<const FoldGroup*> active_groups;
     for (const auto& copy : model.fold_emissions()) {
         charge();
@@ -828,9 +828,9 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
         const auto* member = lookup(model.fold_members(), copy.member_id);
         const auto* group = member ? lookup(model.fold_groups(), member->group_id) : nullptr;
         if (!group) throw ValidationError("Fold preview has a missing source dependency");
-        if (copy.unit_id == unit.id) defined_members.insert(member->id);
+        (copy.unit_id == unit.id ? defined_members : members_elsewhere).insert(member->id);
         if (active_ids.insert(group->id).second) active_groups.push_back(group);
-        if (defined_members.size() > 65536 || active_groups.size() > 65536)
+        if (defined_members.size() > 65536 || members_elsewhere.size() > 65536 || active_groups.size() > 65536)
             throw ValidationError("Fold preview routing index limit exceeded");
     }
     std::unordered_map<std::string_view, const FoldReferenceChoice*> choices;
@@ -916,10 +916,11 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
             field.target_address = std::uint64_t(image.image_base()) + group->start.value;
             field.target_storage = defined ? std::optional{Storage::Code} : std::nullopt;
             // The member decides, not the module where the linker put the body: a local member that the unit defines is
-            // the unit's own static.
+            // the unit's own static, and an external that only other units define is another object's.
             field.mapped_own_static = member->binding == SymbolBinding::Local;
             const auto* body = lookup(model.contributions(), group->contribution_id);
-            field.mapped_in_another_module = !field.mapped_own_static && body && body->module_id != unit.module_id;
+            field.mapped_in_another_module = !field.mapped_own_static
+                && ((body && body->module_id != unit.module_id) || (!defined && members_elsewhere.contains(member->id)));
             field.local_target_offset.reset();
             if (emission && source && field.type == 20 && member->id == emission->member_id && destination >= source->start.value
                 && destination < std::int64_t(source->start.value) + static_cast<std::int64_t>(source->size))

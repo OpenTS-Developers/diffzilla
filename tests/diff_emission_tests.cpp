@@ -321,17 +321,26 @@ void a_fold_member_decides_which_static_the_original_uses(const std::filesystem:
     const auto image = load_pe(fixture.image_path);
     const auto by_id = [](auto& rows, std::string_view id) -> auto& { return *std::ranges::find(rows, id, [](const auto& r) { return r.id; }); };
     enum class Yours { Static, Undefined };
-    struct Case { const char* name; const char* member; SymbolBinding binding; bool verified; Yours yours; bool match; };
+    struct Case { const char* name; const char* member; SymbolBinding binding; bool verified; Yours yours; bool match; bool own_body = false, emitted = true; };
     for (const auto& test : {Case{"own-static", "target-b", SymbolBinding::Local, true, Yours::Static, true},
                              Case{"own-static-undefined", "target-b", SymbolBinding::Local, true, Yours::Undefined, false},
                              Case{"external", "target-b", SymbolBinding::External, true, Yours::Static, false},
                              Case{"external-of-another-unit", "target-a", SymbolBinding::External, true, Yours::Static, false},
                              Case{"external-undefined", "target-a", SymbolBinding::External, true, Yours::Undefined, true},
                              Case{"static-of-another-file", "target-a", SymbolBinding::Local, true, Yours::Static, false},
-                             Case{"not-verified", "target-b", SymbolBinding::Local, false, Yours::Static, false}}) {
+                             Case{"not-verified", "target-b", SymbolBinding::Local, false, Yours::Static, false},
+                             Case{"own-body-external-of-another-unit", "target-a", SymbolBinding::External, true, Yours::Static, false, true},
+                             Case{"own-body-external-undefined", "target-a", SymbolBinding::External, true, Yours::Undefined, true, true},
+                             Case{"own-body-own-external", "target-b", SymbolBinding::External, true, Yours::Static, true, true},
+                             Case{"own-body-no-unit-defines-it", "target-a", SymbolBinding::External, true, Yours::Static, true, true, false}}) {
         for (const bool stored_static : {false, true}) {
             auto project = fixture.project;
             by_id(project.contributions, "incoming-code").module_id = "other";
+            if (test.own_body) {
+                by_id(project.contributions, "target-code").module_id = "other";
+                project.diff_configuration = {}; // By default, the location of a target doesn't decide.
+            }
+            if (!test.emitted) by_id(project.fold_emissions, std::string(test.member) + "-copy").enabled = false;
             if (stored_static) by_id(project.symbols, "target").binding = SymbolBinding::Local;
             std::erase_if(project.fold_choices, [](const auto& c) { return c.id.starts_with("caller-") || c.id == "slot-route"; });
             auto& choice = by_id(project.fold_choices, "incoming-route");
