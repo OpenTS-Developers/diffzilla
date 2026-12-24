@@ -39,7 +39,7 @@ A function is ticked when its code is in one place in the original, nothing spea
 
 The preview of a whole program is very long. Search the file for `"counts"` to see how many modules, symbols and relocations it adds, and for the name of an object to see its `note` or `reason`. Everything in it comes from names that you have already accepted, so you can also apply it without reading it.
 
-Between the rounds, `diffzilla check` reports thousands of errors in a large program. Most are `relocation-without-target`: a scan finds an address in the code before anything there has a name. Each round lowers the number, and only modules with such relocations can't be exported.
+Between the rounds, `diffzilla check` reports thousands of errors in a large program. Most are `relocation-without-target`: a scan finds an address in the code before anything there has a name. The first rounds lower the number the most, and some errors are left at the end. Only the modules that have them can't be exported.
 
 Each command saves the project as one change and prints its ID. If a round adds something you don't want, run `diffzilla undo PROJECT --change CHANGE_ID`, with the last change first.
 
