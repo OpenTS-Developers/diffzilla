@@ -4375,6 +4375,27 @@ void service_create_module_numbers_and_proofs()
 }
 // Module tables owns only _tableA. One tick list takes _tableB's symbol ID and the ID of one of _tableA's relocation
 // rows.
+// Without ticks, an object whose rows all start unticked gets no module, and the result says so.
+void service_create_module_adds_no_empty_module()
+{
+    using namespace create_module_testing;
+    CreateServiceFixture fixture;
+    const auto broken = fixture.objects / "broken.obj";
+    std::ofstream(broken, std::ios::binary) << "L\x01";
+    fs::last_write_time(broken, fs::last_write_time(broken) - std::chrono::minutes(1));
+    MappingService service(fixture.roots, {});
+    const auto project = service.open_project(fixture.project, fixture.image);
+    const auto draft = service.begin_draft(project.snapshot.handle);
+    const std::array<std::string, 1> scope{"object-0.obj"};
+    const auto preview = service.plan_modules_from_objects(draft.handle, draft.generation, fixture.objects, scope);
+    require(Json::parse(preview.counts_json).at("modules") == 1 && Json::parse(preview.counts_json).at("symbols") == 0,
+            "The preview does not offer the module, or ticks a row that broken.obj can own");
+    const auto plain = service.create_modules(draft.handle, draft.generation, preview.digest, "Add nothing");
+    require(!plain.operation.changed && plain.draft.undo.empty() && Json::parse(plain.counts_json).at("modules") == 0,
+            "An empty module was added");
+    require(plain.left_alone_count == 1 && Json::parse(plain.left_alone.at(0)).at("code") == "nothing-ticked",
+            "The result does not say why nothing was added");
+}
 void service_create_module_mixed_ticks()
 {
     using namespace create_module_testing;
@@ -4536,7 +4557,7 @@ int main(int argc, char** argv)
     try {
         if(argc==2 && std::string_view(argv[1])=="--settings-object-path-guards") {service_settings_path_guards(false);return 0;}
         if(argc==2 && std::string_view(argv[1])=="--settings-library-path-guards") {service_settings_path_guards(true);return 0;}
-        if(argc==2 && std::string_view(argv[1])=="--create-module-tests") {service_name_preview_releases_on_edit();service_apply_names_tests();service_apply_names_checks_switch_storage();service_create_modules_tests();service_created_allocation_rpc_move();return 0;}
+        if(argc==2 && std::string_view(argv[1])=="--create-module-tests") {service_name_preview_releases_on_edit();service_apply_names_tests();service_apply_names_checks_switch_storage();service_create_modules_tests();service_create_module_adds_no_empty_module();service_created_allocation_rpc_move();return 0;}
         if(argc==2 && std::string_view(argv[1])=="--create-module-scale") {service_create_modules_scale();return 0;}
         if(argc==2 && std::string_view(argv[1])=="--create-module-invalid-ticks") {service_create_module_invalid_ticks();return 0;}
         if(argc==2 && std::string_view(argv[1])=="--create-module-fallthrough-ticks") {service_create_module_fallthrough_ticks();return 0;}

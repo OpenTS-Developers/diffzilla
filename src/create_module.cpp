@@ -3090,7 +3090,8 @@ CreateModulePlan select_create_module_symbols(const ProjectReadView& model, cons
             throw ValidationError("A ticked row is unavailable. Open a new preview and check its reason.");
     return result;
 }
-CreateModulePlan current_create_module_plan(const ProjectReadView& model,const PeImage& image,const CreateModulePlan& reviewed,const NativeTaskControl* control)
+CreateModulePlan current_create_module_plan(const ProjectReadView& model,const PeImage& image,const CreateModulePlan& reviewed,const NativeTaskControl* control,
+                                            bool omit_empty_modules)
 {
     if(!reviewed.data_) throw ValidationError("Preview Create module first");
     require_reviewed(*reviewed.data_);
@@ -3111,7 +3112,14 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
         const auto name=symbol==input.symbols().end()?"(symbols unavailable)":symbol->object_name;
         problems[n]=input.path+": "+name+" changed or moved after the comparison. Compare the object at its current path and preview Create module again.";codes[n]="object-changed";pending.push_back(n);
     }
-    if(pending.empty())return reviewed;
+    // A module that nothing is ticked for. Its rows stay as reviewed, so that they can still be ticked.
+    std::vector<bool> empty(original.objects.size());
+    if (omit_empty_modules)
+        for (std::size_t n = 0; n < original.objects.size(); ++n) {
+            const auto& object = original.objects[n];
+            empty[n] = problems[n].empty() && object.new_module && object.symbols.empty() && object.absolute_symbols.empty() && !adds_constants(object);
+        }
+    if(pending.empty() && std::ranges::find(empty,true)==empty.end())return reviewed;
     // Only added fixed symbols can disappear with another object. Original
     // symbol IDs remain present. Propagate those dependencies once per field.
     std::unordered_map<std::string,std::pair<std::size_t,std::string>> absolute_owner;
@@ -3136,6 +3144,17 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
     plan->only_symbol=original.only_symbol;
     plan->objects=original.objects;plan->preview=original.preview;
     std::set<StableId> omitted_modules;
+    for (std::size_t n = 0; n < plan->objects.size(); ++n) if (empty[n]) {
+        auto& object = plan->objects[n];
+        omitted_modules.insert(object.module.id);
+        object.module = {};
+        object.new_module = false;
+        const std::string reason = "No row of this object is ticked, so it gets no module. Tick the rows to add.";
+        object.left.push_back({{"name", "(object left alone)"}, {"code", "nothing-ticked"}, {"reason", reason}, {"message", object.input.path + ": " + reason}});
+        auto& row = plan->preview["objects"][n];
+        row["module"] = {{"id", ""}, {"name", ""}, {"object_path", ""}, {"new", false}};
+        row["left_alone"] = object.left;
+    }
     for(std::size_t n=0;n<plan->objects.size();++n) if(!problems[n].empty()) {
         auto& object=plan->objects[n];omitted_modules.insert(object.module.id);object.module={};object.new_module=false;
         object.symbols.clear();object.absolute_symbols.clear();object.other=Json::array();
@@ -3235,7 +3254,7 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
     if(not_agreeing)plan->preview["counts"]["relocations_not_agreeing"]=not_agreeing;
     std::unordered_map<std::string,std::size_t> object_of;
     for(std::size_t n=0;n<plan->objects.size();++n)object_of.emplace(plan->objects[n].input.key,n);
-    Json changes=Json::array();bool omitted=false;
+    Json changes=Json::array();bool omitted=false,empty_module=false;
     const AddedObject* corrected_object=nullptr;
     std::size_t review_index=0,left_index=0;
     for(const auto& old:original.preview.at("changes")) {
@@ -3249,10 +3268,21 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
             const auto index=object_of.at(old.at("key").get<std::string>());omitted=!problems[index].empty();
             corrected_object=corrected[index]?&plan->objects[index]:nullptr;
             review_index=left_index=0;
+            empty_module=empty[index];
+            if (empty_module) {
+                auto row = old;
+                row["module"] = "";
+                changes.push_back(std::move(row));
+                row = plan->objects[index].left.back();
+                row["kind"] = "left-alone";
+                row["object"] = plan->objects[index].input.path;
+                changes.push_back(std::move(row));
+                continue;
+            }
             if(omitted) {auto row=old;row["module"]="";changes.push_back(std::move(row));
                 changes.push_back({{"kind","left-alone"},{"object",plan->objects[index].input.path},{"code",codes[index]},{"reason",problems[index]},{"message",problems[index]}});continue;}
         }
-        if (omitted) continue;
+        if (omitted || (empty_module && (kind=="module" || kind=="evidence"))) continue;
         // The change list emits these arrays in order, with their proof and number rows interleaved.
         if (corrected_object && (kind=="review-symbol" || kind=="left-alone")) {
             const auto& reason=kind=="review-symbol" ? corrected_object->review[review_index++] : corrected_object->left[left_index++];

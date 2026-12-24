@@ -1612,8 +1612,8 @@ int cli_main(int argc, char** argv)
                 // An object that changed after the preview is left alone and the rest applied, as without the file.
                 plan = diffzilla::diff::select_create_module_symbols(model, image, plan, ticked, nullptr, digest, true);
             } else {
-                // What apply writes: an object changed after the preview is shown left alone, as apply leaves it.
-                plan = diffzilla::diff::current_create_module_plan(model, image, plan);
+                // What apply writes: an object that changed after the preview, or has no ticked row, is shown left alone.
+                plan = diffzilla::diff::current_create_module_plan(model, image, plan, nullptr, true);
             }
             std::cout << plan.preview().dump(2) << '\n';
             diffzilla::diff::apply_create_module(editor, image, plan);

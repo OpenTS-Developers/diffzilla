@@ -104,7 +104,7 @@ private:
                                                CreateModulePreview);
     friend CreateModulePlan select_create_module_symbols(const ProjectReadView&, const PeImage&, const CreateModulePlan&,
                                                         std::span<const StableId>, const NativeTaskControl*, std::string_view, bool);
-    friend CreateModulePlan current_create_module_plan(const ProjectReadView&, const PeImage&, const CreateModulePlan&, const NativeTaskControl*);
+    friend CreateModulePlan current_create_module_plan(const ProjectReadView&, const PeImage&, const CreateModulePlan&, const NativeTaskControl*, bool);
     friend bool apply_create_module(ProjectEditor&, const PeImage&, const CreateModulePlan&, const NativeTaskControl*);
     friend void install_create_module(Project&, const PeImage&, const CreateModulePlan&, const NativeTaskControl*);
     friend std::string create_module_preview_changed(const ProjectReadView&, const CreateModulePlan&, std::string_view);
@@ -132,8 +132,10 @@ CreateModulePlan select_create_module_symbols(const ProjectReadView&, const PeIm
 // Review.
 std::string create_module_preview_changed(const ProjectReadView&, const CreateModulePlan&,
                                           std::string_view step = "Preview");
-// Recheck stamps without changing the reviewed records; omit whole changed objects.
-CreateModulePlan current_create_module_plan(const ProjectReadView&, const PeImage&, const CreateModulePlan&, const NativeTaskControl* = nullptr);
+// Recheck stamps without changing the reviewed records; omit whole changed objects. An apply that nobody chose rows for
+// also omits each new module without a ticked row, which would be empty.
+CreateModulePlan current_create_module_plan(const ProjectReadView&, const PeImage&, const CreateModulePlan&, const NativeTaskControl* = nullptr,
+                                            bool omit_empty_modules = false);
 bool apply_create_module(ProjectEditor&, const PeImage&, const CreateModulePlan&, const NativeTaskControl* = nullptr);
 // For a service's disposable, sealed bulk draft; the caller owns atomic adoption.
 void install_create_module(Project&, const PeImage&, const CreateModulePlan&, const NativeTaskControl* = nullptr);

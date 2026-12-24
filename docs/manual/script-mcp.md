@@ -117,7 +117,7 @@ When the plan reports `needs_confirmation`, few of the list's function addresses
 
 1. Call `module.plan_from_objects` with an allowed objects folder.
 2. Review its rows.
-3. Call `draft.create_modules` with the plan's digest and, if you want to choose, the `ticked` symbol and relocation IDs.
+3. Call `draft.create_modules` with the plan's digest and, if you want to choose, the `ticked` symbol and relocation IDs. Without `ticked`, an object with no ticked row gets no new module, and `left_alone` says so.
 
 `draft.move_symbol_owner` moves one original symbol to the module of the object that defines it, with the same digest. Each apply is one draft change that you can undo.
 

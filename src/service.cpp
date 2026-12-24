@@ -3083,7 +3083,7 @@ CreateModulesApplyResult MappingService::create_modules(DraftHandle handle, std:
     try {
         const auto model = ProjectReadView::retain(draft->editor->retain_revision());
         plan = ticked ? diff::select_create_module_symbols(model, *draft->image, cached->plan, *ticked, &task.control, {}, true)
-                      : diff::current_create_module_plan(model, *draft->image, cached->plan, &task.control);
+                      : diff::current_create_module_plan(model, *draft->image, cached->plan, &task.control, true);
     }
     catch(const ValidationError& e) {fail(ServiceErrorCode::Conflict,e.what());}
     const auto& counts=plan.preview().at("counts");

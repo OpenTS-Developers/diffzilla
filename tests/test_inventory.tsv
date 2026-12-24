@@ -331,6 +331,7 @@ create_module.struck_out_place_stays_struck_out	*	core
 create_module.symbol_and_relocation_ticks_mix	*	core
 create_module.target_in_another_object_or_a_library	*	core
 create_module.target_without_a_mapping_symbol_is_a_number	*	core
+create_module.the_default_apply_adds_no_empty_module	*	core
 create_module.two_names_at_one_place_list_each_relocation_once	*	core
 create_module.two_tables_one_odd_pointer	*	core
 create_module.unaligned_pointer_note_has_no_panel_sentence	*	core

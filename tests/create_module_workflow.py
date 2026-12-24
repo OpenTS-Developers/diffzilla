@@ -293,10 +293,16 @@ def unreadable_input_left_out(cli):
         run('names-list', project, '--image', image, '--file', names, '--apply')
         command = ('create-module', project, '--image', image, '--rebuilt-root', objects, '--all')
         for step in ('--preview', '--apply'):
-            said = run(*command, step).stderr
+            result = run(*command, step)
+            said = result.stderr
             assert said.count('bad.obj could not be read and is left out: ') == 1 and 'good.obj' not in said, (step, said)
         # bad.obj can define _value0 too, so nothing is written until you decide.
-        assert not list(project.glob('contribs/*.csv')), 'A variable that an unreadable object can own got a module'
+        assert not list(project.glob('contribs/*.csv')) and not list(project.glob('modules/*.toml')), 'Apply wrote an empty module'
+        applied, _ = json.JSONDecoder().raw_decode(result.stdout)
+        left, = (row for entry in applied['objects'] if entry['object'].endswith('good.obj')
+                 for row in entry['left_alone'])
+        assert applied['counts']['modules'] == 0 and left['code'] == 'nothing-ticked', applied
+        assert left['message'] == 'good.obj: No row of this object is ticked, so it gets no module. Tick the rows to add.', left
         review = root / 'review.json'
         run(*command, '--preview', '--preview-file', review)
         document = json.loads(review.read_text(encoding='utf-8'))

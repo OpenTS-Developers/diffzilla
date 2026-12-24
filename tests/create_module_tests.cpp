@@ -3380,8 +3380,44 @@ void an_object_not_read_yet_can_own_a_variable() {
         need(refusal([&]{(void)d::current_create_module_plan(f.view(),f.image,late_plan);})==stale,"A file that came back was called read");
     });
 }
+void the_default_apply_adds_no_empty_module() {
+    // tables.obj has a module already; new.obj has none, and nothing of either is certain.
+    for(const bool owned:{false,true}) with_unread_peer(Unread::Missing,[&](Fixture& f,const fs::path&) {
+        if(owned) f.editor->apply("Own a table",[&](Project& p) {
+            p.modules.push_back({"tables","tables","tables.obj"});
+            p.contributions.push_back({"ta-bytes","tables",p.sections.back().id,Rva{0x3080},8,SectionKind::Data,1});
+            std::ranges::find(p.symbols,"ta",&ProjectSymbol::id)->contribution_id="ta-bytes";
+        });
+        const auto before=f.compare();
+        const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
+        need(plan.preview().at("counts").at("modules")==(owned ? 0 : 1),"The preview lost the module to add",&plan.preview().at("counts"));
+        need(review_row(plan,"tb").at("ticked")==false,"The fixture has a certain row");
+        const auto current=d::current_create_module_plan(f.view(),f.image,plan,nullptr,true);
+        need(current.digest()==plan.digest() && current.preview().at("counts").at("modules")==0,"An empty module would be added",&current.preview().at("counts"));
+        const auto& object=current.preview().at("objects").at(0);
+        const auto& changes=current.preview().at("changes");
+        const auto kinds=[&](std::string_view kind){return std::ranges::count_if(changes,[&](const auto& row){return row.at("kind").get<std::string>()==kind;});};
+        const auto told=std::ranges::count_if(changes,[](const auto& row){return row.at("kind")=="left-alone" && row.at("code")=="nothing-ticked"
+            && row.at("message")=="tables.obj: No row of this object is ticked, so it gets no module. Tick the rows to add.";});
+        if(owned) {
+            need(object==plan.preview().at("objects").at(0) && told==0,"The object of an existing module changed",&object);
+        } else {
+            need(told==1 && object.at("left_alone").back().at("code")=="nothing-ticked" && object.at("module").at("new")==false,"The object without a module is not explained",&object);
+            need(object.at("review_rows")==plan.preview().at("objects").at(0).at("review_rows") && kinds("module")==0 && kinds("evidence")==0 && kinds("source")==0,"The left-out object lost its rows or adds records",&changes);
+        }
+        auto draft=f.editor->draft();const auto modules=draft.modules.size();
+        d::install_create_module(draft,f.image,current);
+        const bool proofs=current.preview().at("counts").at("relocations")!=0;
+        need(draft.modules.size()==modules && proofs==owned,"The default apply wrote the wrong records",&current.preview().at("counts"));
+        if(owned) return;
+        need(!d::apply_create_module(*f.editor,f.image,current) && f.editor->undo_labels().empty(),"Nothing to add is an undo step");
+        // Rows chosen in a review, even none, still create the module that it shows.
+        need(d::apply_create_module(*f.editor,f.image,d::select_create_module_symbols(f.view(),f.image,plan,{})) && f.editor->draft().modules.size()==1,"The review's module was not created");
+    });
+}
 int main(int argc,char** argv) {return diffzilla::test::run(argc,argv,{
     {"an_object_not_read_yet_can_own_a_variable", an_object_not_read_yet_can_own_a_variable},
+    {"the_default_apply_adds_no_empty_module", the_default_apply_adds_no_empty_module},
     {"neighbour_fallthrough", [] { neighbouring_fallthrough(false, true); }},
     {"neighbour_fallthrough_after_many_calls", [] { neighbouring_fallthrough(true, true); }},
     {"neighbour_return_after_many_calls", [] { neighbouring_fallthrough(true, false); }},
