@@ -7,6 +7,7 @@ symbol inside the record refuses the boundary and R2 lengths are not guessed.
 """
 import argparse
 import csv
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -36,7 +37,7 @@ def main():
         return {r["id"]: r for p in sorted(project.glob("symbols/*.csv"))
                 for r in csv.DictReader(io.StringIO(p.read_text(encoding="utf-8")))}
 
-    def edit(project, operation):
+    def edit(project, operation, *options):
         digest = next(line.split()[-1] for line in run("inspect", project).stdout.splitlines()
                       if line.startswith("Mapping snapshot"))
         body = "".join(f"{k} = {v if isinstance(v, int) and not isinstance(v, bool) else json.dumps(v)}\n"
@@ -44,7 +45,7 @@ def main():
         request = project.parent / "request.toml"
         request.write_text(f'schema_version = 1\ndescription = "x"\nbase_digest = "{digest}"\n\n[[edit]]\n{body}',
                            encoding="utf-8", newline="\n")
-        run("edit", project, "--changes", request)
+        run("edit", project, "--changes", request, *options)
 
     with tempfile.TemporaryDirectory(prefix="diffzilla-record-sizes-") as directory:
         root = Path(directory)
@@ -82,6 +83,26 @@ def main():
         stable = files(project)
         report = run("record-sizes", project, "--image", image).stdout
         assert "1 conflicting" in report and "mapped 20" in report and files(project) == stable, report
+        controls += 1
+
+        # An edit in a section with a claim needs the original, and the command has it.
+        claimed = root / "claimed"
+        shutil.copytree(pristine, claimed)
+        section = next(r["id"] for r in csv.DictReader(io.StringIO((claimed / "sections.csv").read_text(encoding="utf-8")))
+                       if r["name"] == ".rdata")
+        data = bytearray(image.read_bytes())
+        header = data.index(b".rdata\0")
+        rva, _, raw = (int.from_bytes(data[header + at:header + at + 4], "little") for at in (12, 16, 20))
+        data[raw + 0x2200 - rva] = 1  # The rest of the section has only zeros, and a claim needs something else.
+        original = root / "claimed.exe"
+        original.write_bytes(data)
+        manifest = claimed / "project.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(hashlib.sha256(image.read_bytes()).hexdigest(),
+                            hashlib.sha256(data).hexdigest()), encoding="utf-8", newline="\n")
+        edit(claimed, {"op": "claim", "id": "open", "add": True, "section": section, "start": 0x2200, "end": 0x2204,
+                       "content": "nonzero-initialized", "reason": "Unknown bytes"}, "--image", original)
+        run("record-sizes", claimed, "--image", original)
+        assert symbols(claimed)["record"]["size"] in ("0x10", "16"), symbols(claimed)["record"]
         controls += 1
 
         # A symbol inside the record forbids the profile boundary.

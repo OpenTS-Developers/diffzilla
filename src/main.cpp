@@ -1688,7 +1688,7 @@ int cli_main(int argc, char** argv)
             const auto image = diffzilla::load_pe(native_path(options.at("--image")));
             diffzilla::ProjectEditor editor(snapshot);
             diffzilla::SeedSummary summary;
-            editor.apply("Seed imports", [&](diffzilla::Project& draft) { summary = diffzilla::seed_imports(draft, image); });
+            editor.apply("Seed imports", [&](diffzilla::Project& draft) { summary = diffzilla::seed_imports(draft, image); }, nullptr, &image);
             std::cout << summary.symbols << " import symbols, " << summary.sections_added
                       << " logical sections added, " << summary.sections_changed << " changed\n";
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), "Seed imports"),
@@ -1702,7 +1702,7 @@ int cli_main(int argc, char** argv)
             diffzilla::ImportNameSummary summary;
             editor.apply("Add import names from the library", [&](diffzilla::Project& draft) {
                 summary = diffzilla::rename_imports(draft, image, library, path_text(library_path.filename()));
-            });
+            }, nullptr, &image);
             std::cout << diffzilla::import_names_report(summary);
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), "Add import names from the library"),
                            options.contains("--preview"));
@@ -1794,7 +1794,7 @@ int cli_main(int argc, char** argv)
                                                                 : std::string{};
             const auto summary = diffzilla::review_literal_names(project, image, module_id);
             diffzilla::ProjectEditor editor(snapshot);
-            editor.apply("Add literal names from their bytes", [&](diffzilla::Project& draft) { diffzilla::apply_literal_names(draft, image, summary); });
+            editor.apply("Add literal names from their bytes", [&](diffzilla::Project& draft) { diffzilla::apply_literal_names(draft, image, summary); }, nullptr, &image);
             std::cout << diffzilla::literal_names_report(summary);
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), "Add literal names from their bytes"),
                            options.contains("--preview"));
@@ -1893,7 +1893,7 @@ int cli_main(int argc, char** argv)
                 if (!ids.empty()) { std::cerr << "Unknown or out-of-scope contribution " << *ids.begin() << ".\n"; return 1; }
             }
             diffzilla::ProjectEditor editor(snapshot);
-            editor.apply("Align contributions", [&](diffzilla::Project& draft) { diffzilla::apply_alignment(draft, image, selected); });
+            editor.apply("Align contributions", [&](diffzilla::Project& draft) { diffzilla::apply_alignment(draft, image, selected); }, nullptr, &image);
             std::cout << diffzilla::alignment_report(summary);
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), "Align contributions"),
                            options.contains("--preview"));
@@ -1951,7 +1951,7 @@ int cli_main(int argc, char** argv)
             std::vector<diffzilla::ScanSummary> summaries;
             editor.apply(label, [&](diffzilla::Project& draft) {
                 for (const auto& each : scopes) summaries.push_back(diffzilla::scan_references(draft, image, each));
-            });
+            }, nullptr, &image);
             for (std::size_t i = 0; i < summaries.size(); ++i) {
                 if (options.contains("--all")) std::cout << "RVA " << hex(scopes[i].begin->value) << ".." << hex(static_cast<std::int64_t>(scopes[i].end)) << '\n';
                 std::cout << diffzilla::scan_report(summaries[i]) << '\n';

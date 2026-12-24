@@ -1,9 +1,12 @@
 """Exercise the explicit owner move with synthetic renamed, repeated original names."""
 import argparse
+import csv
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -53,6 +56,30 @@ def main():
                                         encoding='utf-8', timeout=120)
                 assert result.returncode, (arguments, result.stdout, result.stderr)
                 return result.stderr
+            # An edit in a section with a claim needs the original, and the command has it.
+            claimed = root/'claimed'
+            shutil.copytree(project, claimed, ignore=shutil.ignore_patterns('.local'))
+            digest = re.search(r'Mapping snapshot ([a-f0-9]+)', run('inspect', claimed))[1]
+            with (claimed/'sections.csv').open(encoding='utf-8', newline='') as stream:
+                section = next(row['id'] for row in csv.DictReader(stream) if row['name'] == '.text')
+            (root/'claim.toml').write_text(f"""schema_version = 1
+description = "Claim"
+base_digest = "{digest}"
+
+[[edit]]
+op = "claim"
+id = "open"
+add = true
+section = "{section}"
+start = 0x1050
+end = 0x1054
+content = "nonzero-initialized"
+reason = "Unknown bytes"
+""", encoding='utf-8', newline='\n')
+            run('edit', claimed, '--changes', root/'claim.toml', '--image', image)
+            on_claimed = [command[0], claimed, *command[2:]]
+            run(*on_claimed, '--preview')
+            run(*on_claimed, '--apply')
             preview = json.loads(run(*command, '--preview'))
             assert preview['changed'] and mapping() == before, 'Preview wrote the mapping or missed the move'
             assert any('reviewed-byte' in message for message in preview['warnings']), preview

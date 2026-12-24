@@ -4,8 +4,11 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
+import tomllib
 
 
 def main():
@@ -103,6 +106,33 @@ def main():
         assert first['_big']['proposal_record'] == 'name-2', 'An older build would add the static as an external symbol'
         listed = json.loads(run('names-list', uproject, '--image', uimage, '--file', unnamed/'first.csv', '--apply', '--format', 'json'))
         assert listed['schema_version'] == 4 and listed['counts']['added'] == 1, listed
+        # An edit in a section with a claim needs the original. Each command that has it passes it on.
+        claimed = unnamed/'claimed'
+        shutil.copytree(uproject, claimed, ignore=shutil.ignore_patterns('.local'))
+        def edit(*operations):
+            digest = re.search(r'Mapping snapshot ([a-f0-9]+)', run('inspect', claimed))[1]
+            lines = ['schema_version = 1', 'description = "Edit"', f'base_digest = "{digest}"']
+            for operation in operations:
+                lines += ['', '[[edit]]', *(f'{key} = {json.dumps(value)}' for key, value in operation.items())]
+            (unnamed/'edit.toml').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+            run('edit', claimed, '--changes', unnamed/'edit.toml', '--image', uimage)
+        with (claimed/'sections.csv').open(encoding='utf-8', newline='') as stream:
+            code = next(row['id'] for row in csv.DictReader(stream) if row['name'] == '.text')
+        edit(dict(op='claim', id='open', add=True, section=code, start=0x11f0, end=0x11f8, content='nonzero-initialized', reason='Unknown bytes'))
+        module = ['create-module', claimed, '--image', uimage, '--rebuilt-root', uobjects, '--all']
+        run(*module, '--preview')
+        run(*module, '--apply')
+        for scope in (['--all'], ['--rva', '0x1100', '--end', '0x1200'], ['--module', None]):
+            records = {}
+            for path in claimed.glob('relocs/*.csv'):
+                with path.open(encoding='utf-8', newline='') as stream:
+                    records.update({row['id']: row for row in csv.DictReader(stream)})
+            assert records, 'Create module stored no relocation'
+            edit(*(dict(op='relocation', id=name, remove=True) for name in records))
+            if scope[-1] is None:
+                scope = ['--module', tomllib.loads(next(claimed.glob('modules/*.toml')).read_text(encoding='utf-8'))['id']]
+            run('scan', claimed, '--image', uimage, *scope)
+            assert list(claimed.glob('relocs/*.csv')), (scope, 'The scan stored nothing')
         run('create-module', uproject, '--image', uimage, '--rebuilt-root', uobjects, '--all', '--preview')
         run('create-module', uproject, '--image', uimage, '--rebuilt-root', uobjects, '--all', '--apply')
         second = ticked('second.csv', '--locate')

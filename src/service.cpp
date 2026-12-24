@@ -956,7 +956,7 @@ OperationResult seed_group(ProjectEditor& editor, const PeImage* image, std::str
         result.effects[0].created_ids = created_ids(ids, project);
         if (summary) *summary = seeded;
         validate_switch_storage_adoption(editor.draft(), project, image, control);
-    }, control);
+    }, control, image);
     return result;
 }
 
@@ -2908,7 +2908,7 @@ DraftScanResult MappingService::apply_scan(DraftHandle handle, std::uint64_t exp
     const bool changed = draft->editor->apply(std::move(description), [&](Project& value) {
         replace_model(value, result.proposed()); check_allocation_conflicts(before, value);
         validate_switch_storage_adoption(draft->editor->draft(), value, draft->image.get());
-    });
+    }, nullptr, draft->image.get());
     OperationResult operation{changed, group.effects};
     if (changed) {
         draft->groups.resize(draft->cursor); draft->groups.push_back(std::move(group)); ++draft->cursor; invalidate(*draft);
@@ -3117,7 +3117,7 @@ CreateModulesApplyResult MappingService::create_modules(DraftHandle handle, std:
     const bool changed=draft->editor->apply(description,[&](Project& value) {
         replace_model(value,*sealed);check_allocation_conflicts(before,value);
         validate_switch_storage_adoption(draft->editor->draft(),value,draft->image.get(),&task.control);
-    },&task.control);
+    },&task.control,draft->image.get());
     if(changed) {draft->groups.resize(draft->cursor);draft->groups.push_back(std::move(group));++draft->cursor;invalidate(*draft);}
     charge->finish_work();result.draft=info(*draft);result.operation.changed=changed;return result;
 }
@@ -3196,7 +3196,7 @@ CreateModulesApplyResult MappingService::move_symbol_owner(DraftHandle handle, s
         [&](Project &value) {
             replace_model(value, *sealed);
         },
-        &task.control);
+        &task.control, draft->image.get());
     if (changed)
     {
         draft->groups.resize(draft->cursor);
@@ -3331,7 +3331,7 @@ CreateModulesApplyResult MappingService::apply_names(DraftHandle handle, std::ui
     result.operation.changed=draft->editor->apply(description,[&](Project& value){
         replace_model(value,*sealed);check_allocation_conflicts(before,value);
         validate_switch_storage_adoption(draft->editor->draft(),value,draft->image.get(),&task.control);
-    },&task.control);
+    },&task.control,draft->image.get());
     if(result.operation.changed){draft->groups.resize(draft->cursor);draft->groups.push_back(std::move(group));++draft->cursor;invalidate(*draft);draft->names.reset();}
     charge->finish_work();result.draft=info(*draft);return result;
 }

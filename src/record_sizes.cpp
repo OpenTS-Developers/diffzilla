@@ -126,7 +126,7 @@ void apply_record_sizes(Project& draft, const PeImage& image, const RecordSizeSu
 bool apply_record_sizes(ProjectEditor& editor, const PeImage& image, const RecordSizeSummary& summary)
 {
     try {
-        return editor.apply("Size RTTI records", [&](Project& draft) { apply_record_sizes(draft, image, summary); });
+        return editor.apply("Size RTTI records", [&](Project& draft) { apply_record_sizes(draft, image, summary); }, nullptr, &image);
     } catch (const detail::StaleStorageProof& stale) {
         const auto& project = editor.draft();
         const auto rows = detail::storage_proof_rows(project);

@@ -2932,7 +2932,7 @@ bool apply_create_module(ProjectEditor& editor, const PeImage& image, const Crea
     const auto label=objects.size()==1 && !objects.front().new_module
         ? changed_in(objects.front())
         : objects.size()==1?"Create module":"Create modules for "+std::to_string(objects.size())+" objects";
-    return editor.apply(label,[&](Project& p){install_create_module(p,image,checked,control);},control);
+    return editor.apply(label,[&](Project& p){install_create_module(p,image,checked,control);},control,&image);
 }
 namespace {
 std::vector<std::string> move_replicated_group(Project& project, const ReplicatedDefinitions& definitions,
@@ -3322,7 +3322,7 @@ bool move_symbol_owner(ProjectEditor &editor, const PeImage &image, const ImageI
         [&](Project &project) {
             reviewed = install_symbol_owner(project, image, snapshot, object, symbol, control);
             validate_symbol_owner_move(editor.draft(), project, image, control);
-        }, control);
+        }, control, &image);
     if (warnings)
         *warnings = std::move(reviewed);
     return changed;

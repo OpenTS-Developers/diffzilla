@@ -2677,7 +2677,7 @@ void Session::seed_imports()
         worker.require_editable(); (void)worker.view();
         if (!worker.image) throw ValidationError("Attach the executable before seeding its imports");
         const auto& parsed = *worker.image;
-        if (worker.editor->apply("Seed imports", [&](Project& draft) { (void)diffzilla::seed_imports(draft, parsed); })) {
+        if (worker.editor->apply("Seed imports", [&](Project& draft) { (void)diffzilla::seed_imports(draft, parsed); }, nullptr, worker.image.get())) {
             ++worker.generation; worker.index();
         }
     }, {}, true);
@@ -4261,7 +4261,7 @@ void Session::scan(const ScanRequest& request)
         ScanSummary summary;
         if (worker.editor->apply(utf8(label), [&](Project& draft) {
             summary = scan_references(draft, *worker.image, scope);
-        })) { ++worker.generation; worker.index(); }
+        }, nullptr, worker.image.get())) { ++worker.generation; worker.index(); }
         reply.scan.generation = worker.generation;
         reply.scan.summary = summary;
         reply.scan.label = label;
