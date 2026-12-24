@@ -102,6 +102,17 @@ TEST_CASE(renamed_function_and_data_keep_destinations_and_become_exact) {
     need(f.editor->undo_labels().size()==1 && f.editor->undo(),"Names must be one undo step");
     need(std::ranges::find(f.editor->draft().symbols,"g",&ProjectSymbol::id)->name=="_g","Undo lost the original name");
 }
+TEST_CASE(the_name_of_a_constant_needs_its_contents) {
+    const std::string name = "??_C@_0BA@ABCD@some?5text?$AA@";
+    for (const bool same : {true, false}) {
+        Fixture f; f.write("yours.obj", "_g", name);
+        if (!same) f.original.put_word(0x3000, 0x11);
+        std::erase_if(f.original.project.symbols, [](const auto& symbol) { return symbol.id == "gArr"; });
+        f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = plan.rows[index(plan, name)];
+        need(row.ticked == same && (same || row.conflict.find("another constant") != std::string::npos), "The contents of a constant did not decide: " + row.conflict);
+    }
+}
 TEST_CASE(a_proved_unnamed_function_is_named_and_its_stored_call_becomes_exact) {
     Fixture f;f.write("yours.obj","_new_g","_gArr");auto& project=f.original.project;
     std::erase_if(project.symbols,[](const auto& symbol){return symbol.id=="g";});

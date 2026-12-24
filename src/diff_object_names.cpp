@@ -2,6 +2,7 @@
 #include "base_relocations.hpp"
 #include "compiler_fill.hpp"
 #include "same_object_path.hpp"
+#include "diffzilla/diff_generated.hpp"
 #include "x86_decoder.hpp"
 #include "diffzilla/image.hpp"
 #include "diffzilla/task.hpp"
@@ -1109,6 +1110,14 @@ void settle_definitions(const ProjectReadView& model, std::vector<NameProposal>&
                 conflict(row, std::to_string(definitions.local.size()) + " of your objects have a static " + row.proposed + ". Only one symbol with this name can come from a names list, so tick it only for the one that you need.");
             else if (!definitions.external.empty() || definitions.used_as_external)
                 conflict(row, row.proposed + " is a static in one of your objects and external in another, so the mapping needs the name for the external one.");
+        }
+        // The name of a string or a numeric constant is made from its contents.
+        if (const auto made = row.ticked && row.source != NameProposal::Source::Definition ? inspect_generated_symbol(row.proposed) : std::nullopt;
+            made && (made->kind == GeneratedKind::StringLiteral || made->kind == GeneratedKind::ValueNamedConstant) && !definitions.external.empty()) {
+            const auto [n, i] = definitions.external.front();
+            const auto input = read_rebuilt_symbol(*objects[n].object, i, control);
+            const bool same = input.bytes.empty() || (image.file_offset(Rva{row.rva}, input.bytes.size()) && std::ranges::equal(image.read(Rva{row.rva}, input.bytes.size()), input.bytes));
+            if (!same) conflict(row, "The original has another constant there, and the name " + row.proposed + " is made from the contents of yours.");
         }
         if (row.source == NameProposal::Source::Definition || row.kind != SymbolKind::Data || row.size || !row.second_name_of.empty()) continue;
         std::optional<std::uint64_t> size;
