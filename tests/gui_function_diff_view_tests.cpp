@@ -56,6 +56,8 @@ private slots:
         // The name of a place that the function jumps to doesn't help.
         const auto own = tip({{"reason", "own-jump"}, {"rva", 0x3084}});
         QVERIFY2(own.contains("_next&lt;1&gt;") && own.contains("could be a part of it") && !own.contains("Match") && !own.contains("Add"), qPrintable(own));
+        // A call or a pointer of the function itself is not counted, so the text doesn't say that there is none.
+        for (const auto* reason : {"next-unused", "no-relocations", "own-jump"}) QVERIFY(tip({{"reason", reason}}).contains("from another function"));
         // Every reason says something of its own, and where.
         QStringList all;
         for (const auto* reason : {"next-tables", "next-other", "fill-used", "name-inside", "start-inside", "inside-unclear", "own-tables",

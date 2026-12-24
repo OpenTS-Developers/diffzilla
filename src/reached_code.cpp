@@ -32,10 +32,19 @@ bool in_code(const PeImage& image, std::uint64_t rva)
 
 std::vector<std::uint32_t> startup_functions(const PeImage& image, std::span<const std::uint32_t> fields)
 {
+    std::vector<std::uint32_t> found;
+    for (const auto& list : startup_lists(image, fields)) found.insert(found.end(), list.functions.begin(), list.functions.end());
+    std::ranges::sort(found);
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    return found;
+}
+
+std::vector<StartupList> startup_lists(const PeImage& image, std::span<const std::uint32_t> fields)
+{
     // Type 0 is a near function, 1 a far one, and 2 marks a record that has run. Priorities go up to 255.
     constexpr std::uint32_t size = 6, address = 2;
     constexpr std::size_t least = 3;
-    std::vector<std::uint32_t> found;
+    std::vector<StartupList> found;
     for (const auto& section : image.sections()) {
         if (section.characteristics & executable) continue;
         const auto bytes = stored(image, section);
@@ -46,24 +55,24 @@ std::vector<std::uint32_t> startup_functions(const PeImage& image, std::span<con
             if (value < image.image_base() || !in_code(image, value - image.image_base())) return {};
             return value - image.image_base();
         };
-        std::vector<std::uint32_t> run;
+        StartupList run;
         std::uint32_t last = 0;
         const auto finish = [&] {
-            if (run.size() >= least) found.insert(found.end(), run.begin(), run.end());
-            run.clear();
+            run.end = last + 4;
+            if (run.functions.size() >= least) found.push_back(run);
+            run.functions.clear();
         };
         for (auto at = std::ranges::lower_bound(fields, section.rva); at != fields.end() && *at - section.rva < bytes.size(); ++at) {
             const auto target = function(*at);
-            if (!run.empty() && (*at - last != size || !target)) finish();
+            if (!run.functions.empty() && (*at - last != size || !target)) finish();
             if (target) {
-                run.push_back(*target);
+                if (run.functions.empty()) run.begin = *at - address;
+                run.functions.push_back(*target);
                 last = *at;
             }
         }
         finish();
     }
-    std::ranges::sort(found);
-    found.erase(std::unique(found.begin(), found.end()), found.end());
     return found;
 }
 

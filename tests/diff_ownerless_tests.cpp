@@ -4021,6 +4021,17 @@ TEST_CASE(a_computed_jump_needs_a_call_to_the_next_function)
     }
     list.relocations({0x3092, 0x3098, 0x309e});
     need_end(list.ask(), d::OriginalEnd::Proven, "The startup code runs the function");
+    // 0x1000 _f: imul eax,eax,6; jmp [eax+list+2]; nop
+    for (const std::uint32_t first : {0x3092u, 0x308cu}) {
+        list.put(0x1000, {0x6b, 0xc0, 6, 0xff, 0xa0, 0, 0, 0, 0, 0x90, 0x90, 0x90});
+        list.put_word(0x1005, list.base() + first);
+        list.relocations({0x1005, 0x3092, 0x3098, 0x309e});
+        need_end(list.ask(0x1009), d::OriginalEnd::OwnJump, "The list can be a jump table of _f");
+        auto nameless = list;
+        nameless.saved += 100;
+        without_g(nameless);
+        need_end(nameless.ask(0x1009), first == 0x3092 ? d::OriginalEnd::UnnamedBytes : d::OriginalEnd::OwnJump, "It shows no function without a name either");
+    }
 }
 
 // 0x1000 _f: test eax,eax; je _g; xor eax,eax; ret; nop    0x1008 _g: xor ecx,ecx; ret; nop
@@ -4051,6 +4062,151 @@ TEST_CASE(the_functions_own_jump_can_lead_to_its_end_behind_fill)
     need_end(into.ask(0x1006), d::OriginalEnd::Proven, "_f only runs into _g");
 }
 
+// 0x1000 _f: xor ecx,ecx; jmp 0x101c    0x1004 _g: a loop's body    0x101c: cmp ecx,10; jl _g; mov eax,ecx; ret
+// Nothing in _f leads to _g itself, only to the end of the loop behind it.
+TEST_CASE(a_jump_behind_the_next_name_is_a_jump_to_it)
+{
+    diffzilla::test::TempDir scratch;
+    unsigned made = 0;
+    const auto fresh = [&](std::initializer_list<unsigned> end) {
+        auto ends = lonely(scratch.path() / std::to_string(made++));
+        for (std::uint32_t at = 0x1004; at < 0x101c; at += 2) ends.put(at, {0x33, 0xc0});
+        ends.put(0x101c, {0x83, 0xf9, 10, 0x7c, 0xe3, 0x8b, 0xc1, 0xc3});
+        ends.put(0x1000, end);
+        ends.symbol("g").rva = Rva{0x1004};
+        ends.symbol("h").rva = Rva{0x1040};
+        ends.symbol("k").rva = Rva{0x1050};
+        ends.put(0x1040, {0xc3});
+        ends.put(0x1050, {0xc3});
+        return ends;
+    };
+    for (const std::initializer_list<unsigned> code : {std::initializer_list<unsigned>{0x33, 0xc9, 0xeb, 0x18}, {0x74, 0x1a, 0xeb, 0x18}}) {
+        auto same = fresh(code);
+        same.same = {{0x1004, 24}};
+        need_end(same.ask(0x1004), d::OriginalEnd::OwnJump, "A loop's body can be the same as a function of yours");
+        auto pointed = fresh(code);
+        pointed.put_word(0x3084, pointed.base() + 0x1004);
+        need_end(pointed.ask(0x1004), d::OriginalEnd::OwnJump, "A pointer can lead to a part of a function");
+        pointed.branch(0x1040, 0xe8, 0x1004);
+        pointed.put(0x1045, {0xc3});
+        need_end(pointed.ask(0x1004), d::OriginalEnd::Proven, "A call from another function shows that _g is one");
+    }
+    // The code behind the next name's function is another one, which _f can share.
+    auto shared = fresh({0x33, 0xc9, 0xeb, 0x3a}); // To 0x103e, in _h.
+    shared.put(0x101c, {0x8b, 0xc1, 0xc3});
+    shared.same = {{0x1004, 24}};
+    shared.put(0x103c, {0x33, 0xc0, 0x33, 0xc0});
+    shared.put(0x103e, {0x8b, 0xc1, 0xc3});
+    shared.symbol("h").rva = Rva{0x103c};
+    need_end(shared.ask(0x1004), d::OriginalEnd::Proven, "_f shares the end of _h, not of _g");
+}
+
+// 0x1000: two slots; 0x1008 _f: cmp eax,1; ja 0x1015; jmp cs:[eax*4+0x1000]; 0x1015: ret; nop; nop    0x1018 _g: xor eax,eax; ret
+TEST_CASE(a_slot_of_the_functions_own_table_can_lead_to_the_next_name)
+{
+    diffzilla::test::TempDir scratch;
+    for (const std::uint32_t slot : {0x1015u, 0x1018u}) {
+        auto ends = lonely(scratch.path() / std::to_string(slot));
+        ends.put_word(0x1000, ends.base() + 0x1015);
+        ends.put_word(0x1004, ends.base() + slot);
+        ends.put(0x1008, {0x83, 0xf8, 1, 0x77, 8, 0x2e, 0xff, 0x24, 0x85});
+        ends.put_word(0x1011, ends.base() + 0x1000);
+        ends.put(0x1015, {0xc3, 0x8b, 0xc0, 0x33, 0xc0, 0xc3, 0x90});
+        ends.put_word(0x3084, ends.base() + 0x1008);
+        ends.symbol("f").rva = Rva{0x1008};
+        ends.symbol("f").lead = 8;
+        ends.symbol("g").rva = Rva{0x1018};
+        ends.symbol("h").rva = Rva{0x101c};
+        ends.put(0x101c, {0xc3});
+        ends.symbol("k").rva = Rva{0x1024};
+        ends.put(0x1024, {0xc3});
+        ends.relocations({0x1000, 0x1004, 0x1011, 0x3084});
+        ends.same = {{0x1018, 16}};
+        need_end(ends.ask_at(0x1000, 0x1016, 0x1008), slot == 0x1015 ? d::OriginalEnd::Proven : d::OriginalEnd::OwnJump, "A slot of the function's own table leads there");
+    }
+}
+
+// If _f jumps or runs to the next name, a call from there can come from the same function.
+TEST_CASE(a_call_from_the_next_name_itself_can_be_the_functions_own)
+{
+    diffzilla::test::TempDir scratch;
+    // 0x1000 _f: mov edx,_g; jmp edx; nop    0x1008 _g: dec eax; je 0x1010; call _g; 0x1010: ret
+    auto ends = lonely(scratch.path());
+    ends.put(0x1000, {0xba, 0, 0, 0, 0, 0xff, 0xe2, 0x90, 0x48, 0x74, 5});
+    ends.put_word(0x1001, ends.base() + 0x1008);
+    ends.branch(0x100b, 0xe8, 0x1008);
+    ends.put(0x1010, {0xc3});
+    ends.symbol("g").rva = Rva{0x1008};
+    ends.symbol("h").rva = Rva{0x1014};
+    ends.put(0x1014, {0xc3});
+    ends.relocations({0x1001});
+    need_end(ends.ask(0x1007), d::OriginalEnd::OwnJump, "The function can call itself at its second part");
+    ends.put(0x1000, {0x33, 0xc0, 0x33, 0xc0, 0xeb, 2, 0x90, 0x90}); // jmp _g
+    ends.relocations({0x3084});
+    need_end(ends.ask(0x1006), d::OriginalEnd::OwnJump, "The same with a jump that shows its target");
+    ends.put(0x1004, {0x33, 0xc0, 0x33, 0xc0});
+    need_end(ends.ask(0x1008), d::OriginalEnd::NextUnused, "The same if _f runs into it");
+    ends.branch(0x1018, 0xe8, 0x1008);
+    ends.put(0x101d, {0xc3});
+    ends.put_word(0x3084, ends.base() + 0x1018);
+    need_end(ends.ask(0x1008), d::OriginalEnd::Proven, "A call from another function");
+    // Without a jump to it, _g is a function that calls itself.
+    ends.put(0x1000, {0x33, 0xc0, 0x33, 0xc0, 0xc3, 0x90, 0x90, 0x90});
+    ends.put(0x1018, {0xc3});
+    ends.relocations({0x3084, 0x3088});
+    ends.put_word(0x3084, ends.base() + 0x1018);
+    ends.put_word(0x3088, ends.base() + 0x1008);
+    need_end(ends.ask(0x1005), d::OriginalEnd::Proven, "A pointer in data shows a function that _f doesn't lead to");
+}
+
+// A function can use the address of a part of itself, and what it does with it can be out of sight.
+TEST_CASE(the_functions_own_pointer_does_not_prove_the_next_function)
+{
+    diffzilla::test::TempDir scratch;
+    unsigned made = 0;
+    const auto own = [&](std::initializer_list<unsigned> code, std::uint32_t field, d::OriginalEnd expected, const char* message) {
+        auto ends = lonely(scratch.path() / std::to_string(made++));
+        for (std::uint32_t at = 0x1000; at < 0x100c; ++at) ends.put(at, {0x90});
+        ends.put(0x100b - static_cast<std::uint32_t>(code.size()), code);
+        ends.put_word(field, ends.base() + 0x100c);
+        ends.relocations({field});
+        need_end(ends.ask(), expected, message);
+        ends.put(0x1010, {0x68}); // push _g; pop eax; ret
+        ends.put_word(0x1011, ends.base() + 0x100c);
+        ends.put(0x1015, {0x58, 0xc3});
+        ends.put_word(0x3084, ends.base() + 0x1010);
+        ends.relocations({field, 0x1011, 0x3084});
+        if (expected != d::OriginalEnd::OwnJump) need_end(ends.ask(), d::OriginalEnd::Proven, "Another function has the address too");
+    };
+    own({0xba, 0, 0, 0, 0, 0xe9, 0x0d, 0, 0, 0}, 0x1002, d::OriginalEnd::NextUnused, "mov edx,_g; jmp _k, which can jump there");
+    own({0xc7, 0x45, 0, 0, 0, 0, 0, 0xc3}, 0x1006, d::OriginalEnd::NextUnused, "mov [ebp],_g; ret");
+    own({0x68, 0, 0, 0, 0, 0xc3}, 0x1006, d::OriginalEnd::OwnJump, "push _g; ret");
+}
+
+// push and ret jump to what was pushed.
+TEST_CASE(a_return_to_a_pushed_address_is_a_computed_jump)
+{
+    diffzilla::test::TempDir scratch;
+    unsigned made = 0;
+    const auto returns = [&](std::initializer_list<unsigned> code, d::OriginalEnd expected, const char* message, std::vector<std::uint32_t> fields = {}) {
+        auto ends = lonely(scratch.path() / std::to_string(made++));
+        for (std::uint32_t at = 0x1000; at < 0x100c; ++at) ends.put(at, {0x90});
+        ends.put(0x100b - static_cast<std::uint32_t>(code.size()), code);
+        for (const auto field : fields) ends.put_word(field, ends.base() + 0x3010);
+        fields.push_back(0x3084);
+        ends.relocations(fields);
+        ends.same = {{0x100c, 16}};
+        need_end(ends.ask(), expected, message);
+    };
+    returns({0x52, 0xc3}, d::OriginalEnd::OwnJump, "push edx; ret");
+    returns({0xff, 0x32, 0xc2, 4, 0}, d::OriginalEnd::OwnJump, "push [edx]; ret 4");
+    returns({0x68, 0, 0, 0, 0, 0xc3}, d::OriginalEnd::OwnJump, "push of an address; ret", {0x1006});
+    returns({0x68, 0, 0x10, 0x40, 0, 0xc3}, d::OriginalEnd::Proven, "push of a number; ret");
+    returns({0x52, 0x74, 2, 0x5a, 0x90, 0xc3}, d::OriginalEnd::OwnJump, "push edx; je to the ret");
+    returns({0x52, 0x5a, 0xc3}, d::OriginalEnd::Proven, "push edx; pop edx; ret");
+    returns({0x74, 3, 0x52, 0xeb, 1, 0x90, 0xc3}, d::OriginalEnd::OwnJump, "push edx; jmp to the ret");
+}
+
 TEST_CASE(a_jump_from_code_that_nothing_reaches_counts_against_a_short_match)
 {
     diffzilla::test::TempDir scratch;
@@ -4065,6 +4221,18 @@ TEST_CASE(a_jump_from_code_that_nothing_reaches_counts_against_a_short_match)
     short_match(d::OriginalEnd::Proven, "Nothing jumps there", [](Ends&) {});
     short_match(d::OriginalEnd::NextUnused, "_k jumps there", [](Ends& e) { e.branch(0x1018, 0xe9, 0x100c); });
     short_match(d::OriginalEnd::NextUnused, "_k jumps there with an 8-bit distance", [](Ends& e) { e.put(0x1018, {0xeb, 0xf2}); });
+    // jmp has two bytes and reaches 128 back from behind them, and 127 forward.
+    short_match(d::OriginalEnd::NextUnused, "The farthest 8-bit jump back", [](Ends& e) { e.put(0x108a, {0xeb, 0x80}); });
+    short_match(d::OriginalEnd::Proven, "The same bytes one behind it", [](Ends& e) { e.put(0x108b, {0xeb, 0x80}); });
+    for (const std::uint32_t source : {0x110au, 0x110bu}) {
+        auto ends = fresh();
+        ends.put(0x1180, {0x85, 0xc0, 0x74, 4, 0x33, 0xc0, 0xeb, 2, 0x8b, 0xc1, 0xc3, 0x90, 0x33, 0xc0, 0xc3, 0x90});
+        ends.put(source, {0xeb, 0x7f});
+        for (const auto& [id, rva] : {std::pair{"h", 0x1010u}, {"f", 0x1180u}, {"g", 0x118cu}, {"k", 0x1190u}}) ends.symbol(id).rva = Rva{rva};
+        ends.put(0x1190, {0xc3});
+        ends.same = {{0x118c, 4}};
+        need_end(ends.ask_at(0x1180, 0x118b), source == 0x110b ? d::OriginalEnd::NextUnused : d::OriginalEnd::Proven, "The farthest 8-bit jump forward");
+    }
     short_match(d::OriginalEnd::NextUnused, "A conditional jump far away", [](Ends& e) {
         e.put(0x1100, {0x0f, 0x84});
         e.put_word(0x1102, 0x100cu - 0x1106u);
@@ -4135,6 +4303,22 @@ TEST_CASE(data_that_a_pointer_leads_to_is_no_next_function)
         e.put(0x100c, {0xa8}); // Reads as test al,imm8.
         e.relocations({0x3084, 0x100c});
     });
+    refused("An address that starts inside an instruction and ends behind it", [](Ends& e) {
+        e.put(0x100c, {0xb0});
+        e.put_word(0x100d, e.base() + 0x3000);
+        e.put(0x1011, {0xc3});
+        e.relocations({0x3084, 0x100d});
+    });
+    // 0x100c: cmp eax,1; ja 0x1020; jmp [eax*4+0x1018]; two slots; 0x1020: ret
+    for (const std::uint32_t slot : {0x1020u, 0x1030u})
+        pointed(slot == 0x1020 ? d::OriginalEnd::Proven : d::OriginalEnd::UnnamedBytes, "A jump table that leads to another function", [&](Ends& e) {
+            e.put(0x100c, {0x83, 0xf8, 1, 0x77, 0x0f, 0xff, 0x24, 0x85});
+            e.put_word(0x1014, e.base() + 0x1018);
+            e.put_word(0x1018, e.base() + 0x1020);
+            e.put_word(0x101c, e.base() + slot);
+            e.put(0x1020, {0xc3});
+            e.relocations({0x3084, 0x1014, 0x1018, 0x101c});
+        });
     // mov al,[eax+0x100c] in a function that something points to.
     for (const std::uint32_t read : {0x100cu, 0x100eu})
         refused("An instruction reads the place", [&](Ends& e) {

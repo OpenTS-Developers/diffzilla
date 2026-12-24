@@ -15,8 +15,6 @@ namespace {
 constexpr std::uint32_t executable = 0x20000000;
 // A `jmp` or `jcc` with an 8-bit distance reaches this far.
 constexpr std::uint64_t short_reach = 130;
-// Finding that a call is real takes an analysis of the function it is in, so only so many are tried.
-constexpr std::size_t uses_tried = 64;
 // A shorter function can be the same as the end of another one by chance. With fill in front of it, something starts there
 // in any case, and a few bytes are enough.
 constexpr std::uint32_t least_same = 16, least_same_after_fill = 4;
@@ -42,6 +40,8 @@ struct Gap {
 struct Flow {
     std::shared_ptr<const FunctionProposal> code;
     bool computed = false;       // It has a jump whose targets are unknown.
+    bool jumps_next = false;     // It jumps to the next function or into it.
+    std::uint64_t next_end = 0;  // The function start behind the next function.
     bool runs_into_next = false; // The next function starts at the asked end, and this one runs into it.
     std::uint64_t last = 0;      // Where the last instruction ends that it reaches.
     bool runs_on = false;        // The last instruction runs on to something else.
@@ -65,7 +65,7 @@ public:
     Ends(const ProjectReadView& model, const PeImage& image, const detail::TableLeads& tables,
          const detail::NamedSymbolIndex& index, std::span<const SameFunction> same, const NativeTaskControl* control)
         : model_(model), image_(image), tables_(tables), index_(index), control_(control), profile_(toolchain_profile(model.toolchain())),
-          startup_(detail::startup_functions(image, tables.fields)), reached_(image, tables, roots(model, same), control)
+          startup_(detail::startup_lists(image, tables.fields)), reached_(image, tables, roots(model, same), control)
     {
         for (const auto& symbol : model.symbols()) {
             detail::task_checkpoint(control);
@@ -127,7 +127,8 @@ private:
     const detail::NamedSymbolIndex& index_;
     const NativeTaskControl* control_;
     ToolchainProfile profile_;
-    std::vector<std::uint32_t> startup_, same_, short_same_;
+    std::vector<detail::StartupList> startup_;
+    std::vector<std::uint32_t> same_, short_same_;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> pointed_; // Each address with a base relocation: its target and its place.
     detail::ReachedCode reached_;
     ZydisDecoder decoder_ = detail::code_decoder();
@@ -142,7 +143,8 @@ private:
     // your objects that the original has unchanged, and names that a relocated address of the original leads to.
     std::vector<std::uint32_t> roots(const ProjectReadView& model, std::span<const SameFunction> same) const
     {
-        std::vector<std::uint32_t> out = startup_;
+        std::vector<std::uint32_t> out;
+        for (const auto& list : startup_) out.insert(out.end(), list.functions.begin(), list.functions.end());
         out.push_back(image_.entry_point().value);
         for (const auto& function : same)
             if (function.size >= least_same) out.push_back(function.entry);
@@ -161,6 +163,21 @@ private:
     {
         const auto at = std::ranges::lower_bound(entries_, target);
         if (at != entries_.end() && *at == target) referred_[static_cast<std::size_t>(at - entries_.begin())] = true;
+    }
+    // The first function in [low, high) that the startup code runs. A list that the code in [from, to) refers to, also from one record in front, can be a
+    // jump table of that code.
+    std::optional<std::uint32_t> startup_function(std::uint32_t from, std::uint64_t to, std::uint64_t low, std::uint64_t high) const
+    {
+        std::optional<std::uint32_t> found;
+        for (const auto& list : startup_) {
+            const auto own = std::ranges::any_of(std::ranges::lower_bound(pointed_, list.begin - 6, {}, &std::pair<std::uint32_t, std::uint32_t>::first),
+                                                 std::ranges::upper_bound(pointed_, list.end, {}, &std::pair<std::uint32_t, std::uint32_t>::first),
+                                                 [&](const auto& pointer) { return pointer.second >= from && pointer.second < to; });
+            if (own) continue;
+            for (const auto function : list.functions)
+                if (function >= low && function < high && (!found || function < *found)) found = function;
+        }
+        return found;
     }
     const ImageSection* section_of(std::uint64_t rva) const
     {
@@ -225,8 +242,9 @@ private:
         return std::ranges::equal_range(transfers, target, {}, &Transfer::target);
     }
     // Whether something jumps to a place, or bytes that nothing explains look like it. Functions share code, so such a
-    // place can be in the middle of one. `code` is what the place reads as, if it is code: whichever function it is in,
-    // no jump starts in the middle of an instruction of it.
+    // place can be in the middle of one. `code` is what the place reads as. The caller has found that it is code, so this
+    // assumes that it reads right from there: bytes in the middle of one of its instructions are no jump. If the place is
+    // in the middle of an instruction itself, that can be wrong.
     bool jumped_to(std::uint32_t target, const FunctionProposal* code = nullptr) const
     {
         if (!to(reached_.jumps(), target).empty()) return true;
@@ -304,8 +322,7 @@ private:
     // [from, begin) calls it, the startup code runs it, or data or an instruction elsewhere points to it.
     std::optional<Start> unnamed_start(std::uint32_t from, std::uint64_t begin, std::uint64_t end) const
     {
-        std::optional<std::uint32_t> found;
-        if (const auto at = std::ranges::lower_bound(startup_, begin); at != startup_.end() && *at < end) found = *at;
+        auto found = startup_function(from, begin, begin, end);
         const auto calls = reached_.calls();
         for (auto at = std::ranges::lower_bound(calls, begin, {}, &detail::ReachedCode::Transfer::target); at != calls.end() && at->target < std::min<std::uint64_t>(end, found.value_or(~0u)); ++at)
             if (at->source < from || at->source >= begin) {
@@ -461,10 +478,10 @@ private:
             if (source >= gap.entry && source < gap.end && plainly_reached(flow, target)) continue;
             return certain(source) ? fail(OriginalEnd::StartInside, target) : fail(OriginalEnd::InsideUnclear, source);
         }
-        const bool called = std::ranges::binary_search(startup_, gap.next.entry) || next_is_called(gap, flow);
+        const bool called = startup_function(gap.begin, gap.end, gap.next.entry, std::uint64_t{gap.next.entry} + 1) || next_is_called(gap, flow);
         // What this function jumps to can be a part of it, also when it has a name, is the same as a function of yours, or
         // has its address in a table. A jump to a computed address can lead anywhere.
-        if (!gap.last && !called && (flow.computed || jumps_to(flow, gap.next.entry))) return fail(OriginalEnd::OwnJump, gap.next.entry);
+        if (!gap.last && !called && (flow.computed || flow.jumps_next)) return fail(OriginalEnd::OwnJump, gap.next.entry);
         if (gap.last || called || !gap.next.symbol || same_function(gap) || next_is_pointed_to(gap, flow)) {
             result.end = OriginalEnd::Proven;
             result.fill = static_cast<std::uint32_t>(gap.next.begin - gap.end);
@@ -545,10 +562,11 @@ private:
         return std::ranges::any_of(flow.code->edges, [&](const DiscoveryEdge& edge) { return edge.kind != DiscoveryEdgeKind::Call && edge.target.value == target; });
     }
 
-    static bool jumps_to(const Flow& flow, std::uint32_t target)
+    // Whether a function jumps to its next one or into it: to a place in front of the function start behind that one.
+    static bool jumps_into(const Flow& flow, std::uint32_t begin, std::uint64_t end)
     {
         return std::ranges::any_of(flow.code->edges, [&](const DiscoveryEdge& edge) {
-            return (edge.kind == DiscoveryEdgeKind::Branch || edge.kind == DiscoveryEdgeKind::Table) && edge.target.value == target;
+            return (edge.kind == DiscoveryEdgeKind::Branch || edge.kind == DiscoveryEdgeKind::Table) && edge.target.value >= begin && edge.target.value < end;
         });
     }
 
@@ -579,7 +597,8 @@ private:
         flow.code = index_.discover(image_, Rva{gap.entry}, control_);
         const auto jumps = [&] {
             return std::ranges::any_of(flow.code->exits, [&](const DiscoveryExit& exit) {
-                return exit.kind == DiscoveryExitKind::Indirect && !comes_back(*flow.code, exit);
+                return exit.kind == DiscoveryExitKind::Return ? pushed_return(*flow.code, exit.source.value)
+                                                              : exit.kind == DiscoveryExitKind::Indirect && !comes_back(*flow.code, exit);
             });
         };
         flow.computed = jumps();
@@ -611,7 +630,34 @@ private:
             }
         for (const auto& exit : found.exits)
             if (!readable(found, exit) && !flow.unread) flow.unread = exit.source.value;
+        if (!gap.last) {
+            const auto after = std::ranges::upper_bound(entries_, gap.next.entry);
+            flow.next_end = after == entries_.end() ? ~std::uint64_t{0} : *after;
+            flow.jumps_next = jumps_into(flow, gap.next.entry, flow.next_end);
+        }
         return flow;
+    }
+    // Whether a `ret` goes to an address that the instruction in front of it pushed: a register, a value from memory or an
+    // address of the original.
+    bool pushed_return(const FunctionProposal& code, std::uint32_t source) const
+    {
+        const auto pushed = [&](std::uint32_t before) {
+            const auto next = std::ranges::lower_bound(code.executable, before, {}, [](const DiscoverySpan& span) { return span.start.value; });
+            if (next == code.executable.begin() || std::prev(next)->end != before) return false;
+            const auto& span = *std::prev(next);
+            const auto push = decode(span);
+            if (!push || push->ins.mnemonic != ZYDIS_MNEMONIC_PUSH) return false;
+            if (push->operands[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE) return true;
+            if (!tables_.fields.empty()) {
+                const auto field = std::ranges::upper_bound(tables_.fields, span.start.value);
+                return field != tables_.fields.end() && *field < span.end;
+            }
+            const auto value = push->operands[0].imm.value.u & 0xffffffff;
+            return value >= image_.image_base() && section_of(value - image_.image_base()) && in_code(static_cast<std::uint32_t>(value - image_.image_base()));
+        };
+        return pushed(source) || std::ranges::any_of(code.edges, [&](const DiscoveryEdge& edge) {
+            return edge.kind == DiscoveryEdgeKind::Branch && edge.target.value == source && pushed(edge.source.value);
+        });
     }
     // Whether nothing about a place where the code leaves the function is unknown, apart from where a computed jump leads.
     static bool readable(const FunctionProposal& code, const DiscoveryExit& exit)
@@ -651,11 +697,16 @@ private:
         return {};
     }
 
-    // If a function runs into the next one, its own calls and pointers can also lead to a part of itself. The same applies
-    // when it jumps to the next one or to a computed address.
+    // If a function runs or jumps into the next one, or jumps to a computed address, the next one can be a part of it. Then
+    // calls and pointers from either of them say nothing.
     static bool from_outside(const Gap& gap, const Flow& flow, std::uint32_t source)
     {
-        return (!flow.computed && !plainly_reached(flow, gap.next.entry)) || source < gap.begin || source >= gap.end;
+        return (!flow.computed && !flow.jumps_next && !plainly_reached(flow, gap.next.entry)) || source < gap.begin || (source >= gap.end && source >= flow.next_end);
+    }
+    // A function can also use the address of a part of itself in ways that the code analysis can't follow.
+    static bool points_from_outside(const Gap& gap, const Flow& flow, std::uint32_t field)
+    {
+        return (field < gap.begin || field >= gap.end) && from_outside(gap, flow, field);
     }
 
     // A name alone doesn't say that a function starts there: it can be on a part of the function before it that only
@@ -665,8 +716,8 @@ private:
         const auto counts = [&](std::uint32_t source) { return from_outside(gap, flow, source); };
         for (const auto& call : to(reached_.calls(), gap.next.entry))
             if (counts(call.source)) return true;
-        for (std::size_t n = 0; n < std::min(gap.calls.size(), uses_tried); ++n)
-            if (const auto caller = function_at(gap.calls[n]))
+        for (const auto source : gap.calls)
+            if (const auto caller = function_at(source))
                 for (const auto& edge : caller->edges)
                     if (edge.kind == DiscoveryEdgeKind::Call && edge.target.value == gap.next.entry && counts(edge.source.value)) return true;
         return false;
@@ -674,8 +725,8 @@ private:
     // So does a pointer outside jump tables.
     bool next_is_pointed_to(const Gap& gap, const Flow& flow) const
     {
-        for (std::size_t n = 0; n < std::min(gap.pointers.size(), uses_tried); ++n)
-            if (const auto field = gap.pointers[n]; from_outside(gap, flow, field) && (!in_code(field) || (in_instruction(field) && !reads_data(field)))) return true;
+        for (const auto field : gap.pointers)
+            if (points_from_outside(gap, flow, field) && (!in_code(field) || (in_instruction(field) && !reads_data(field)))) return true;
         return false;
     }
 
@@ -685,7 +736,7 @@ private:
         for (const auto source : gap.calls)
             if (from_outside(gap, flow, source) && !no_transfer(source)) return source;
         for (const auto field : gap.pointers) {
-            if (!from_outside(gap, flow, field)) continue;
+            if (!points_from_outside(gap, flow, field)) continue;
             const auto user = function_at(field);
             const bool slot = tables_.covering(field) || (user && std::ranges::any_of(user->tables, [&](const DiscoveryTable& table) {
                 return field >= table.span.start.value && field < table.span.end;

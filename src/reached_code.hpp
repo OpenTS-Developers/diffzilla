@@ -13,6 +13,12 @@ struct TableLeads;
 // and YI records, each a type, a priority and the address of a function. No symbol marks them, so this looks for records
 // that follow each other. `fields` are the original's addresses with a base relocation. The result is the functions.
 std::vector<std::uint32_t> startup_functions(const PeImage&, std::span<const std::uint32_t> fields);
+// The lists of records that these come from. Other tables can look the same.
+struct StartupList {
+    std::uint32_t begin = 0, end = 0;
+    std::vector<std::uint32_t> functions;
+};
+std::vector<StartupList> startup_lists(const PeImage&, std::span<const std::uint32_t> fields);
 
 // The code that the original's own instructions lead to from places where certainly an instruction starts. Unlike the
 // analysis of one function, this needs no names. It knows less: code that only an unread pointer leads to is missing. But
