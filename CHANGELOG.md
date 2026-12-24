@@ -59,7 +59,7 @@
   - The mapping has several symbols with that name and without a module: also **incomplete**, in every comparison.
   - A module owns the symbol, and your object is certainly not that module's: a function without a module now differs in an image report. The row says what to check. Inline functions and statics that the linker can fold still match, with a note in **View > Details**.
 
-  Give the symbol and the functions that use it their modules to settle it. **Create module** still offers these functions. A comparison of one symbol, a project report and an image report without all objects can't check your other objects, and **View > Details** says so. A comparison with a package can't check it either.
+  Give the symbol and the functions that use it their modules to settle it. **Create module** still offers these functions, and offers the static with them when only functions of that object lead to it and its contents match. A comparison of one symbol, a project report and an image report without all objects can't check your other objects, and **View > Details** says so. A comparison with a package can't check it either.
 
 ## 0.4.4
 

@@ -32,6 +32,9 @@ struct CreateModuleSymbol {
     std::vector<DiffMask> masks;
     // For data that is not BSS: each of your address fields against the original's bytes.
     std::vector<diffzilla::detail::DataFieldEvidence> data_fields;
+    // A static that several of your objects have, and the definitions of this object that show it is this one's.
+    bool shared_static = false;
+    std::vector<std::size_t> used_by;
     Rva entry() const noexcept { return Rva{start.value + lead}; }
 };
 struct CreateModuleInput {

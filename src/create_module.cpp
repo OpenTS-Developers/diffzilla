@@ -1733,6 +1733,58 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             object.shown[s.definition] = {std::move(numbers), std::move(notes)};
         }
     };
+    const auto owner_of = [&](const CreateModuleSymbol& symbol) -> StableId {
+        const auto at = symbols.find(symbol.symbol);
+        return at == symbols.end() || at->second->contribution_id.empty() ? StableId{} : owners.at(at->second->contribution_id)->module_id;
+    };
+    // A static that several objects have is not this module's if the mapping has a use of it in another module, or gives
+    // a function that uses it to one.
+    std::optional<std::vector<std::pair<std::uint32_t, const StableId*>>> uses_by_module;
+    const auto another_module_uses = [&](const AddedObject& object, const CreateModuleSymbol& symbol) {
+        for (const auto& user : object.input.symbols())
+            if (std::ranges::binary_search(symbol.used_by, user.definition))
+                if (const auto owner = owner_of(user); !owner.empty() && owner != object.module.id) return true;
+        if (!uses_by_module) {
+            uses_by_module.emplace();
+            for (const auto& reference : model.references()) {
+                detail::task_checkpoint(control);
+                if (reference.state == diffzilla::ReferenceState::Rejected) continue;
+                const auto owner = owners.find(reference.contribution_id);
+                if (owner == owners.end()) continue;
+                if (reference.observed_target) uses_by_module->emplace_back(reference.observed_target->value, &owner->second->module_id);
+                if (const auto target = symbols.find(reference.target_id); target != symbols.end() && target->second->rva)
+                    uses_by_module->emplace_back(target->second->rva->value, &owner->second->module_id);
+            }
+            std::ranges::sort(*uses_by_module, {}, [](const auto& use) { return use.first; });
+        }
+        const auto first = std::ranges::lower_bound(*uses_by_module, symbol.start.value, {}, [](const auto& use) { return use.first; });
+        for (auto at = first; at != uses_by_module->end() && at->first < std::uint64_t{symbol.start.value} + symbol.size; ++at)
+            if (*at->second != object.module.id) return true;
+        return false;
+    };
+    // The statics that several objects have need a function of the same module that uses them. Returns the definitions
+    // of those without one.
+    const auto statics_without_user = [&](const AddedObject& object) {
+        std::set<std::size_t> certain, waiting;
+        if (std::ranges::none_of(object.symbols, [](const auto& added) { return added.input.shared_static; })) return waiting;
+        for (const auto& added : object.symbols) (added.input.shared_static ? waiting : certain).insert(added.input.definition);
+        for (const auto& symbol : object.input.symbols())
+            if (const auto owner = owner_of(symbol); !owner.empty() && owner == object.module.id) certain.insert(symbol.definition);
+        for (bool again = true; again;) {
+            again = false;
+            for (const auto& added : object.symbols)
+                if (waiting.contains(added.input.definition) && std::ranges::any_of(added.input.used_by, [&](auto user) { return certain.contains(user); })) {
+                    waiting.erase(added.input.definition);
+                    certain.insert(added.input.definition);
+                    again = true;
+                }
+        }
+        return waiting;
+    };
+    const auto needs_user = [](const AddedObject& object, const CreateModuleSymbol& symbol) {
+        return object.input.path + ": " + symbol.object_name +
+            " is a static in several objects. Add it together with a function that uses it, or after one.";
+    };
     for (const auto index : inputs) {
         detail::task_checkpoint(control);
         const auto& input = capture->objects[index];
@@ -1803,6 +1855,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     : reason=="overlaps-another-symbol" ? "overlaps bytes offered for another symbol in this preview. Check where both symbols end and compare again"
                     : reason=="section-unclear" ? "does not fit in one logical section. Review the sections and compare again"
                     : reason=="no-pair" ? "has no pair. Pair it with its original symbol and compare again"
+                    : reason=="in-several-objects" && s.shared_static ? "is a static in several objects. Give it an allocation in the module of its object"
                     : reason=="in-several-objects" ? "is in several objects. Remove the stale object or choose the object that should own it"
                     : unrecorded_tables() ? "has jump tables in front of it that the mapping does not record yet. Record them with symbol-leads and compare again before creating its module"
                     : "could not be compared to the end. Compare it again before creating its module";
@@ -1832,6 +1885,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                 }
                 continue;
             }
+            if(s.shared_static && another_module_uses(object,s)) {leave("in-several-objects");continue;}
             if((original.kind==SymbolKind::Function)!=s.code || (s.code && s.storage!=Storage::Code)) {leave("kind-differs");continue;}
             if(!s.captured || !s.complete || !s.size) {leave("discovery-limited");continue;}
             const auto discovery = s.code ? named_index->discover(image, s.entry(), control) : nullptr;
@@ -2360,6 +2414,17 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         }
         return changed;
     };
+    if (!reviewed)
+        for (auto& object : plan->objects) {
+            const auto alone = statics_without_user(object);
+            std::erase_if(object.symbols, [&](const auto& symbol) {
+                if (!alone.contains(symbol.input.definition)) return false;
+                const auto message = needs_user(object, symbol.input);
+                leave_symbol(object,symbol.input.definition,{{"name",symbol.input.object_name},{"symbol",symbol.input.symbol},
+                    {"code","needs-user"},{"reason",message},{"message",message}});
+                return true;
+            });
+        }
     settle_statics(plan->objects);
     prune_unused_absolute_symbols(*plan);
     prepare_layout(*plan);
@@ -2533,6 +2598,19 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     for (std::size_t round = 0; (selection_changed || (reviewed && round == 0)) && round <= offered_count; ++round) {
         detail::task_checkpoint(control);
         selection_changed = false;
+        for (auto& object : plan->objects) {
+            const auto alone = statics_without_user(object);
+            selection_changed |= std::erase_if(object.symbols, [&](const auto& symbol) {
+                if (!alone.contains(symbol.input.definition)) return false;
+                const auto message = needs_user(object, symbol.input);
+                if (reviewed) throw ValidationError(message);
+                auto& row = object.review[object.review_rows.at(symbol.input.definition)];
+                row["reason"] = message;
+                row["code"] = "needs-user";
+                row["ticked"] = false;
+                return true;
+            }) != 0;
+        }
         settle_statics(plan->objects);
         prune_unused_absolute_symbols(*plan);
         prepare_layout(*plan);

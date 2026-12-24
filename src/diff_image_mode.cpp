@@ -9,6 +9,7 @@
 #include "text_format.hpp"
 #include "diff_image_object_result.hpp"
 #include "create_module.hpp"
+#include "create_module_statics.hpp"
 #include "diff_image_store.hpp"
 #include "diff_codeview.hpp"
 #include "diff_object_data.hpp"
@@ -2875,6 +2876,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::vector<Competition> competitions;
     std::map<std::string_view, std::size_t> external_competition;
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> static_competition;
+    std::map<std::size_t, StableId> competition_symbols; // For the statics, the original's ID.
     std::map<std::string_view, std::vector<Definition>> competing_externals;
     std::map<std::string_view, std::vector<Definition>> competing_statics; // By the original's ID.
     if (want_competitions) {
@@ -2898,6 +2900,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for (auto& [id, definitions] : competing_statics) {
             if (definitions.size() < 2) continue;
             for (const auto& d : definitions) static_competition.emplace(std::pair{d.input, d.index}, competitions.size());
+            competition_symbols.emplace(competitions.size(), id);
             competitions.push_back({sha256("static-competition-v1:" + std::string(id)),
                                     inputs[definitions.front().input].object.symbols()[definitions.front().index].name,
                                     std::move(definitions)});
@@ -5968,6 +5971,21 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for (auto& object : module_capture->objects)
             object.result_sha256 = sha256(row_digests[{object.path, object.member}]);
         capture_create_module_constants(*module_capture, reference_links, image.image_base());
+        std::vector<SharedStatic> shared_statics;
+        for (std::size_t n = 0; n < competitions.size(); ++n) {
+            const auto symbol = competition_symbols.find(n);
+            if (symbol == competition_symbols.end() || replicated_symbol(symbol->second)) continue;
+            auto& shared = shared_statics.emplace_back();
+            shared.symbol = symbol->second;
+            for (const auto& definition : competitions[n].definitions) shared.definitions.emplace_back(definition.input, definition.index);
+        }
+        if (!shared_statics.empty()) {
+            std::vector<const Object*> objects;
+            for (const auto& input : inputs)
+                objects.push_back(input.evicted || !selected_input(input) || !input.type_failure.empty() ? nullptr : &input.object);
+            capture_create_module_statics(*module_capture, shared_statics,
+                {model, image, listing, named_index(), comparison, std::move(objects), other_static_of}, control);
+        }
         finish_detail("detail Create module row digests");
         for(const auto& rejected_input:document.at("rejected_inputs")) {
             CreateModuleInput input;input.path=rejected_input.at("path").get<std::string>();input.identity=input.path;

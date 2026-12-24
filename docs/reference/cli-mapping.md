@@ -431,6 +431,7 @@ Writes a module for an object below `--rebuilt-root` into the mapping, and makes
 
 - **Stale preview.** `--apply` writes nothing and returns 1 when no preview is stored, or when the mapping, the settings (`diff.toml` or `.local/diff.toml`), the project path, the `--rebuilt-root` or the request (`--object`, `--all`) differs from that preview. Preview again.
 - **Changed objects.** An object that changed after the preview is left alone, and the rest is applied.
+- **Statics in several objects.** Such a static is offered for an object only when a function or variable uses it that matches in everything else and that the module owns or gets in the same change. The contents of the static have to match too, and nothing of another object or module can lead to its address. Otherwise its row can't be ticked and says that the static is in several objects. A row with the code `needs-user` has nothing in the same change that uses it, and an `--apply` that ticks only the static is refused.
 - **Names that are not UTF-8.** An object that has such a symbol name is left alone with the code `name-not-utf8`. The message shows the name with `\xNN` for the bytes that are not ASCII.
 
 ### Constants without a name

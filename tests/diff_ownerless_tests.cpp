@@ -2964,6 +2964,179 @@ TEST_CASE(create_module_offers_a_function_whose_static_is_not_proven)
     need(f != rows.end() && f->at("selectable") == true && f->at("ticked") == true, "Create module doesn't offer a function that was compared to the end", &preview);
     need(preview.dump().find("could not be compared to the end") == std::string::npos, "Create module says that the comparison didn't finish", &preview);
 }
+// _f of a.obj and _g of b.obj each call their own static _help, which reads their own _cnt and _tab. The mapping has the
+// names of a.obj's three.
+struct TwoHelpers {
+    OwnStatics fixture;
+    Original& original = fixture.original;
+    explicit TwoHelpers(std::uint32_t g_calls = 0x1050)
+    {
+        for (const auto& [at, help, cnt, tab] : {std::array{0x1000u, 0x1040u, 0x3084u, 0x3090u}, std::array{0x1010u, 0x1050u, 0x3088u, 0x3094u}}) {
+            original.put(at, {0xe8, 0, 0, 0, 0, 0xc3});
+            original.put(help, {0xa1, 0, 0, 0, 0, 0x03, 0x05, 0, 0, 0, 0, 0xc3});
+            original.put_word(help + 1, original.base() + cnt);
+            original.put_word(help + 7, original.base() + tab);
+        }
+        original.put_word(0x1001, 0x1040 - 0x1005);
+        original.put_word(0x1011, g_calls - 0x1015);
+        original.put_word(0x3084, 0);
+        original.put_word(0x3090, 7);
+        original.put_word(0x3094, 9);
+        original.symbol("cnt").binding = SymbolBinding::Local;
+        original.data("tab", "_tab", 0x3090, 4, SymbolBinding::Local);
+        original.function("help", "_help", 0x1040, 12);
+        original.symbol("help").binding = SymbolBinding::Local;
+        original.project.image.sha256 = parse_pe(original.bytes).sha256();
+    }
+    static std::vector<std::byte> object(const char* name, unsigned tab)
+    {
+        return coff({{".text", body({0xe8, 0, 0, 0, 0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xa1, 0, 0, 0, 0, 0x03, 0x05, 0, 0, 0, 0, 0xc3}),
+                      text_flags, {{1, 1, rel32}, {17, 2, dir32}, {23, 3, dir32}}}, {".data", body({0, 0, 0, 0, tab, 0, 0, 0}), data_flags, {}}},
+                    {{name, 0, 1, external, function_type}, {"_help", 16, 1, static_symbol, function_type}, {"_cnt", 0, 2, static_symbol}, {"_tab", 4, 2, static_symbol}});
+    }
+    fs::path root, objects;
+    void save(std::string_view name, std::initializer_list<std::pair<const char*, std::vector<std::byte>>> files)
+    {
+        root = fixture.save(name);
+        objects = folder(root, "objects", files);
+    }
+    diffzilla::spec::Run create(std::vector<std::string> extra)
+    {
+        std::vector<std::string> arguments{"create-module", (root / "project").string(), "--image", (root / "original.exe").string(),
+                                           "--rebuilt-root", objects.string(), "--all"};
+        arguments.insert(arguments.end(), extra.begin(), extra.end());
+        return diffzilla::spec::run_cli(fixture.scratch, arguments);
+    }
+    Json preview()
+    {
+        fs::remove(root / "preview.json");
+        const auto run = create({"--preview", "--preview-file", (root / "preview.json").string()});
+        need(run.status == 0, run.output.c_str());
+        std::ifstream in(root / "preview.json", std::ios::binary);
+        return Json::parse(in);
+    }
+};
+Json offered(const Json& preview, const char* object, const char* name)
+{
+    for (const auto& entry : preview.at("objects"))
+        if (entry.at("object").get<std::string>().ends_with(object))
+            for (const auto& item : entry.at("review_rows"))
+                if (item.at("object_name") == name) return item;
+    need(false, "The preview has no such row", &preview);
+    return {};
+}
+TEST_CASE(create_module_gives_a_static_of_two_objects_to_the_one_whose_functions_use_it)
+{
+    TwoHelpers world;
+    world.save("own", {{"a.obj", TwoHelpers::object("_f", 7)}, {"b.obj", TwoHelpers::object("_g", 9)}});
+    const auto preview = world.preview();
+    for (const auto* name : {"_f", "_help", "_cnt", "_tab"}) {
+        const auto item = offered(preview, "a.obj", name);
+        need(item.at("selectable") == true && item.at("ticked") == true && item.at("after") == 100, "The object's own static isn't offered", &item);
+    }
+    for (const auto* name : {"_help", "_cnt", "_tab"}) {
+        const auto item = offered(preview, "b.obj", name);
+        need(item.at("selectable") == false && item.at("ticked") == false, "The static of another object is offered", &item);
+        need(item.at("reason").get<std::string>().ends_with(std::string(name) + " is a static in several objects. Give it an allocation in the module of its object."),
+             "The row doesn't say what to do", &item);
+    }
+    // A static alone is refused: only the function shows whose it is.
+    auto edited = preview;
+    for (auto& object : edited.at("objects"))
+        for (auto& item : object.at("review_rows")) item["ticked"] = item.at("object_name") == "_cnt" && item.at("selectable") == true;
+    std::ofstream(world.root / "alone.json", std::ios::binary) << edited.dump();
+    const auto alone = world.create({"--apply", "--include-ticked", (world.root / "alone.json").string()});
+    need(alone.status != 0 && alone.output.find("Add it together with a function that uses it") != std::string::npos, alone.output.c_str());
+    const auto applied = world.create({"--apply"});
+    need(applied.status == 0, applied.output.c_str());
+    const auto report = image_report(world.root, world.objects);
+    for (const auto* name : {"_f", "_help", "_cnt", "_tab"})
+        need(row(report, name, "a.obj").at("state") == "matched" && row(report, name, "a.obj").at("strict_percent") == 100,
+             "A symbol of the module isn't matched", &row(report, name, "a.obj"));
+}
+// The statics of the objects of `world` that Create module offers, as "a.obj:_cnt".
+std::set<std::string> offered_statics(TwoHelpers& world)
+{
+    std::set<std::string> out;
+    const auto preview = world.preview();
+    for (const auto& entry : preview.at("objects"))
+        for (const auto& item : entry.at("review_rows")) {
+            const auto name = item.at("object_name").get<std::string>();
+            if (name != "_help" && name != "_cnt" && name != "_tab") continue;
+            need(item.at("selectable") == item.at("ticked"), "A static is offered without its tick", &item);
+            if (item.at("ticked") == true) out.insert(fs::path(entry.at("object").get<std::string>()).filename().string() + ":" + name);
+        }
+    return out;
+}
+TEST_CASE(create_module_offers_no_static_that_two_objects_lead_to)
+{
+    {
+        // Both functions read one address, so nothing shows whose it is.
+        TwoHelpers world;
+        world.original.put(0x1000, {0xa1, 0, 0, 0, 0, 0xc3});
+        world.original.put(0x1010, {0xa1, 0, 0, 0, 0, 0xc3});
+        for (const auto at : {0x1001u, 0x1011u}) world.original.put_word(at, world.original.base() + 0x3084);
+        world.original.project.image.sha256 = parse_pe(world.original.bytes).sha256();
+        world.save("both", {{"a.obj", OwnStatics::reads("_f")}, {"b.obj", OwnStatics::reads("_g")}});
+        need(offered_statics(world).empty(), "A static that two objects read is offered", nullptr);
+        // _g leads there too, but your object has other code after it.
+        world.save("differs", {{"a.obj", OwnStatics::reads("_f")}, {"b.obj", OwnStatics::reads("_g", 0, 0x90)}});
+        need(offered_statics(world).empty(), "A static that a differing function reads is offered", nullptr);
+    }
+    {
+        // The linker folded the two copies of the static function.
+        TwoHelpers world(0x1040);
+        world.save("folded", {{"a.obj", TwoHelpers::object("_f", 7)}, {"b.obj", TwoHelpers::object("_g", 7)}});
+        need(offered_statics(world).empty(), "A folded function gives its statics to an object", nullptr);
+    }
+    {
+        // The same function in two objects, such as one that was renamed.
+        TwoHelpers world;
+        world.save("equal", {{"a.obj", TwoHelpers::object("_f", 7)}, {"old.obj", TwoHelpers::object("_f", 7)}});
+        need(offered_statics(world).empty(), "One of two equal objects gets the statics", nullptr);
+    }
+}
+TEST_CASE(create_module_offers_a_shared_static_without_contents)
+{
+    TwoHelpers world;
+    auto& original = world.original;
+    testing::put32(original.bytes, testing::SyntheticPe::section_table + 2 * 40 + 8, 0x400);
+    original.project.sections.back().end = 0x3400;
+    original.symbol("cnt").rva = Rva{0x3300};
+    original.symbol("cnt").size.reset();
+    original.put_word(0x1041, original.base() + 0x3300);
+    original.put_word(0x1051, original.base() + 0x3304);
+    original.project.image.sha256 = parse_pe(original.bytes).sha256();
+    const auto object = [](const char* name, unsigned tab) {
+        return coff({{".text", body({0xe8, 0, 0, 0, 0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xa1, 0, 0, 0, 0, 0x03, 0x05, 0, 0, 0, 0, 0xc3}),
+                      text_flags, {{1, 1, rel32}, {17, 2, dir32}, {23, 3, dir32}}}, {".data", body({tab, 0, 0, 0}), data_flags, {}}, {".bss", body({0, 0, 0, 0}), 0xc0300080, {}}},
+                    {{name, 0, 1, external, function_type}, {"_help", 16, 1, static_symbol, function_type}, {"_cnt", 0, 3, static_symbol}, {"_tab", 0, 2, static_symbol}});
+    };
+    world.save("bss", {{"a.obj", object("_f", 7)}, {"b.obj", object("_g", 9)}});
+    need(offered_statics(world) == std::set<std::string>{"a.obj:_cnt", "a.obj:_help", "a.obj:_tab"}, "A static without contents isn't offered", nullptr);
+}
+TEST_CASE(create_module_offers_a_shared_static_only_with_equal_contents)
+{
+    TwoHelpers world;
+    world.save("contents", {{"a.obj", TwoHelpers::object("_f", 8)}, {"b.obj", TwoHelpers::object("_g", 9)}});
+    need(offered_statics(world) == std::set<std::string>{"a.obj:_cnt", "a.obj:_help"}, "The contents of a static don't count", nullptr);
+}
+TEST_CASE(create_module_leaves_a_shared_static_that_another_module_uses)
+{
+    TwoHelpers world;
+    world.fixture.own("help", "other", "c.obj", SectionKind::Code);
+    world.save("owned-user", {{"a.obj", TwoHelpers::object("_f", 7)}, {"b.obj", TwoHelpers::object("_g", 9)}});
+    need(offered_statics(world).empty(), "A static is offered through a function of another module", nullptr);
+    TwoHelpers linked;
+    linked.original.function("z", "_z", 0x1060, 6);
+    linked.fixture.own("z", "other", "c.obj", SectionKind::Code);
+    linked.original.put(0x1060, {0xa1, 0, 0, 0, 0, 0xc3});
+    linked.original.put_word(0x1061, linked.original.base() + 0x3084);
+    linked.original.project.image.sha256 = parse_pe(linked.original.bytes).sha256();
+    linked.original.project.references.push_back({"field", "z-bytes", Rva{0x1061}, RelocationKind::Dir32, "cnt", 0, Rva{0x3084}, ReferenceState::Accepted});
+    linked.save("reference", {{"a.obj", TwoHelpers::object("_f", 7)}, {"b.obj", TwoHelpers::object("_g", 9)}});
+    need(offered_statics(linked) == std::set<std::string>{"a.obj:_help", "a.obj:_tab"}, "A static that another module uses is offered", nullptr);
+}
 TEST_CASE(a_function_without_a_module_does_not_use_the_static_of_another_object)
 {
     for (const bool local : {false, true}) {

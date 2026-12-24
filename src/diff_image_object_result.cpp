@@ -27,7 +27,7 @@ std::size_t create_module_symbol_bytes(const std::vector<CreateModuleSymbol>& sy
             if(!field.unproved_static.empty()) charge(field.unproved_static);
             bytes+=field.target_data_relocated.capacity()*sizeof(std::pair<std::uint8_t,std::uint8_t>);
         }
-        bytes+=symbol.data_fields.capacity()*sizeof(detail::DataFieldEvidence);
+        bytes+=symbol.data_fields.capacity()*sizeof(detail::DataFieldEvidence)+symbol.used_by.capacity()*sizeof(std::size_t);
         for(const auto& field:symbol.data_fields)
             for(const auto* s:{&field.your_target,&field.your_target_id,&field.original_target,&field.original_target_id}) charge(*s);
     }
@@ -99,7 +99,7 @@ RESULT_FIELDS(NameComparisonRange, rva, size, name)
 RESULT_FIELDS(NameEvidence, function, instruction, address, row)
 RESULT_FIELDS(NamesListObjectStamp, path, size, time)
 RESULT_FIELDS(NameProposal, rva, proposed, current_name, kind, current, action, source, conflict, evidence, occurrences, rebinds, objects, targets, ticked, selectable, binding, size, second, at_start)
-RESULT_FIELDS(CreateModuleSymbol, id, pair, name, object, state, start, size, lead, extent, storage, code, comdat, complete, captured, ordinary, definition, score, references, masks, data)
+RESULT_FIELDS(CreateModuleSymbol, id, pair, name, object, state, start, size, lead, extent, storage, code, comdat, complete, captured, ordinary, definition, score, references, masks, data, shared, users)
 RESULT_FIELDS(CreateModuleScore, percentages, complete, confirmed)
 RESULT_FIELDS(DiffMask, id, image, unit, symbol, location, offset, size, side, kind, note, patch, large)
 RESULT_FIELDS(detail::DataFieldEvidence, offset, value, target, id, addend, address, absolute, agrees, section, is_address, original, original_id, original_addend)
