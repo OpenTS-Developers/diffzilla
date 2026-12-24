@@ -489,6 +489,8 @@ struct Argument {
     // What the operand reads: read_bytes wherever that is, place_bytes at the address in its field. A register moves the place.
     std::uint16_t read_bytes = 0, place_bytes = 0;
     std::optional<std::uint32_t> branch;
+    // Of a call: where in this function it leads. `branch` is for jumps only, because a call also compares by its reference.
+    std::optional<std::uint32_t> own_call;
     bool observed_destination = false, numeric_decision = false;
     std::size_t token_begin = 0, token_end = 0;
     std::uint16_t value_bits = 0, shape_bits = 0;
@@ -597,6 +599,15 @@ const BranchPlace* place_at(const SymbolInput& input, std::uint32_t field)
 std::string place_text(const std::string& name, std::int64_t addend)
 {
     return name + (addend > 0 ? "+" : "") + (addend ? signed_hex(addend) : "");
+}
+// Where in its own function a call with this reference leads. A reference that was read from the bytes says it by its address.
+std::optional<std::uint32_t> own_call(const SymbolInput& input, const Reference& reference)
+{
+    if (reference.type != 20 || reference.weak_target) return {};
+    if (reference.state == ReferenceState::Accepted) return reference.local_target_offset;
+    if (reference.state != ReferenceState::Observed || !reference.target_address) return {};
+    const auto offset = *reference.target_address + static_cast<std::uint64_t>(reference.addend) - input.address;
+    return offset < input.size ? std::optional(static_cast<std::uint32_t>(offset)) : std::nullopt;
 }
 void symbol_token(Line& line, const Reference& reference)
 {
@@ -813,6 +824,7 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
                         if (arg.reference) {
                             if (instruction.meta.category != ZYDIS_CATEGORY_CALL && arg.reference->type == 20)
                                 arg.branch = arg.reference->local_target_offset;
+                            else if (instruction.meta.category == ZYDIS_CATEGORY_CALL) arg.own_call = own_call(input, *arg.reference);
                             symbol_token(ins.line, *arg.reference);
                         } else if (operand.imm.is_relative) {
                             ZyanU64 destination = 0;
@@ -821,7 +833,12 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
                                     && destination >= input.address && destination - input.address < input.size)
                                     arg.branch = static_cast<std::uint32_t>(destination - input.address);
                                 else { arg.integer = static_cast<std::int64_t>(destination); arg.observed_destination = true; if (!arg.numeric_decision) arg.place = place_at(input, static_cast<std::uint32_t>(offset + operand_field)); }
-                                arg.value = hex(arg.branch ? *arg.branch : destination); token(ins.line, arg.value, TokenKind::Address);
+                                arg.value = hex(arg.branch ? *arg.branch : destination);
+                                if (!arg.branch && !arg.place && !arg.numeric_decision && destination >= input.address && destination - input.address < input.size)
+                                    arg.own_call = static_cast<std::uint32_t>(destination - input.address);
+                                if (arg.own_call && !input.name.empty())
+                                    token(ins.line, place_text(input.name.substr(0, 256), std::int64_t(*arg.own_call) - input.lead), TokenKind::Symbol);
+                                else token(ins.line, arg.own_call ? hex(*arg.own_call) : arg.value, TokenKind::Address);
                             }
                         } else {
                             arg.integer = operand.imm.is_signed ? operand.imm.value.s : static_cast<std::int64_t>(operand.imm.value.u);
@@ -2735,6 +2752,19 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     return l.branch && r.branch && accepted && inner_byte_difference(*l.branch,*r.branch).empty();
                 return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second && accepted;
             }
+            // A call into its own function needs no relocation. When a side has none, both have to lead to the same row, as jumps do.
+            const auto stored=[](const Argument& x){return x.reference && x.reference->state==ReferenceState::Accepted;};
+            if((l.own_call || r.own_call) && !(stored(l) && stored(r))) {
+                const auto li=l.own_call?left_rows.find(*l.own_call):left_rows.end();
+                const auto ri=r.own_call?right_rows.find(*r.own_call):right_rows.end();
+                if(arrows) {
+                    if(li!=left_rows.end() && *l.own_call!=target.lead)row.target->branch_row=li->second;
+                    if(ri!=right_rows.end() && *r.own_call!=base.lead)row.base->branch_row=ri->second;
+                }
+                if(li==left_rows.end() && ri==right_rows.end())
+                    return l.own_call && r.own_call && inner_byte_difference(*l.own_call,*r.own_call).empty();
+                return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second;
+            }
             if(same_branch_place(l,r,options.criteria))return true;
             if(mapped_place(l.reference,r.reference,l.place_bytes==r.place_bytes ? l.place_bytes : 0,target,options)==MappedPlace::Same)return true;
             if(options.criteria.name)
@@ -2835,6 +2865,11 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 if (!equal) {
                     if(l.branch && r.branch && !left_rows.contains(*l.branch) && !right_rows.contains(*r.branch))
                         if(const auto why=inner_byte_difference(*l.branch,*r.branch);!why.empty())row.causes.emplace_back(why);
+                    if(l.own_call && r.own_call && !(l.reference && r.reference) && !left_rows.contains(*l.own_call) && !right_rows.contains(*r.own_call))
+                        if(std::string why(inner_byte_difference(*l.own_call,*r.own_call));!why.empty()) {
+                            why.replace(why.find("jump"),4,"call");
+                            row.causes.push_back(std::move(why));
+                        }
                     row.change = Change::Arguments;
                     const auto penalty = l.integer && !l.observed_destination && l.shape.starts_with(std::to_string(ZYDIS_OPERAND_TYPE_IMMEDIATE)) ? 1u : 5u;
                     result.penalty += penalty;

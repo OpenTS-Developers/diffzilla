@@ -827,6 +827,92 @@ void a_jump_into_an_instruction_compares_by_the_byte_it_lands_on()
     table.storage_ranges = {{2, 5, d::StorageRangeKind::Data}};
     require(says(table, table, "not code"), "a jump into data does not say why it differs");
 }
+void a_call_into_its_own_function_compares_by_the_row_it_lands_on()
+{
+    // `yours` is at 0 of its section and the original is in the image.
+    const auto original = [](const std::vector<unsigned>& bytes) {
+        auto input = inferred_code(bytes);
+        input.extent_source = d::ExtentSource::Mapping;
+        input.name = "first";
+        input.address = 0x401000;
+        return input;
+    };
+    const auto yours = [](const std::vector<unsigned>& bytes) {
+        auto input = inferred_code(bytes);
+        input.extent_source = d::ExtentSource::Mapping;
+        input.name = "first";
+        return input;
+    };
+    const auto compared = [](const d::SymbolInput& a, const d::SymbolInput& b, std::size_t row = 1) { return d::compare(a, b).rows.at(row); };
+    const auto equal = [&](const d::SymbolInput& a, const d::SymbolInput& b, std::size_t row = 1) { return compared(a, b, row).change == d::Change::Equal; };
+
+    const std::vector<unsigned> recursive{0x40, 0xe8, 0xfa, 0xff, 0xff, 0xff, 0xc3}; // inc eax; call first; ret
+    const auto same = compared(original(recursive), yours(recursive));
+    require(same.change == d::Change::Equal, "a call to the start of its own function differs");
+    require(same.target->tokens.back().text == "first" && same.base->tokens.back().text == "first" && !same.target->branch_row, "the call does not show the function");
+    require(d::compare(original(recursive), yours(recursive)).strict_percent == 100, "the function is not at 100%");
+
+    // A longer row in front of the call moves the offset of the place, but not the row.
+    const auto shifted = compared(original({0x83, 0xc0, 0x01, 0x48, 0xe8, 0xfa, 0xff, 0xff, 0xff, 0xc3}), yours({0x05, 1, 0, 0, 0, 0x48, 0xe8, 0xfa, 0xff, 0xff, 0xff, 0xc3}), 2);
+    require(shifted.change == d::Change::Equal && shifted.target->tokens.back().text == "first+0x3" && shifted.base->tokens.back().text == "first+0x5"
+                && shifted.target->branch_row == 1u && shifted.base->branch_row == 1u, "a call to the same row differs");
+    require(!equal(original({0x40, 0x48, 0xe8, 0xf9, 0xff, 0xff, 0xff, 0xc3}), yours({0x40, 0x48, 0xe8, 0xfa, 0xff, 0xff, 0xff, 0xc3}), 2), "a call to another row matches");
+    require(equal(original({0xe8, 0, 0, 0, 0, 0x58, 0xc3}), yours({0xe8, 0, 0, 0, 0, 0x58, 0xc3}), 0), "a call that gets the address of the next instruction differs");
+
+    // Into mov eax, 0x4030201.
+    const std::vector<unsigned> inner{0xe8, 1, 0, 0, 0, 0xb8, 1, 2, 3, 4, 0xc3};
+    require(equal(original(inner), yours(inner), 0), "a call to the same byte of an equal instruction differs");
+    const auto other = compared(original(inner), yours({0xe8, 1, 0, 0, 0, 0xb8, 1, 2, 3, 5, 0xc3}), 0);
+    require(other.change != d::Change::Equal && other.causes.size() == 1 && other.causes.front().starts_with("The call leads into an instruction"),
+            "a call into other bytes matches, or does not say why it differs");
+    require(!equal(original(inner), yours({0xe8, 2, 0, 0, 0, 0xb8, 1, 2, 3, 4, 0xc3}), 0), "a call to another byte of the instruction matches");
+
+    // Only one side has a relocation.
+    auto relocated = yours({0x40, 0xe8, 0, 0, 0, 0, 0xc3});
+    relocated.references = {reference(2, "first")};
+    relocated.references[0].type = 20;
+    auto elsewhere = relocated;
+    relocated.references[0].local_target_offset = 0;
+    require(equal(original(recursive), relocated), "your relocation to the function itself does not match a call without one");
+    require(!equal(original(recursive), elsewhere), "a relocation to another place matches because of its name");
+    relocated.references[0].local_target_offset = 1;
+    require(!equal(original(recursive), relocated), "a relocation to another row of the function matches");
+    relocated.references[0].local_target_offset = 0;
+    auto stored = original(recursive);
+    stored.references = relocated.references;
+    require(equal(stored, yours(recursive)), "a relocation in the mapping does not match your call without one");
+    stored.references[0].target_name = "second";
+    require(!equal(stored, relocated), "two relocations no longer compare by name");
+    // One that is read from the bytes of the original.
+    auto observed = original(recursive);
+    observed.references = {reference(2, "alias")};
+    observed.references[0].type = 20;
+    observed.references[0].state = d::ReferenceState::Observed;
+    observed.references[0].target_address = 0x401000;
+    require(equal(observed, relocated), "a reference read from the bytes does not lead to the function");
+    observed.references[0].target_address = 0x401100;
+    require(!equal(observed, relocated), "a reference to another function leads to this one");
+    // The mapping says that the field is a number.
+    auto number = original(recursive);
+    number.references = {reference(2, "first")};
+    number.references[0].type = 20;
+    number.references[0].state = d::ReferenceState::Rejected;
+    require(!equal(number, relocated), "a field that is a number matches a relocation");
+
+    // The guessed end of the original is behind the next function, and the call leads there. Yours calls that by name, or
+    // leads out of the function.
+    auto next = original({0x40, 0xe8, 2, 0, 0, 0, 0xc3, 0x90, 0x33, 0xc0, 0xc3});
+    next.extent_source = d::ExtentSource::Inferred;
+    auto named = yours({0x40, 0xe8, 0, 0, 0, 0, 0xc3});
+    named.references = {reference(2, "second")};
+    named.references[0].type = 20;
+    require(!equal(next, named), "a call to the next function matches another function");
+    require(!equal(next, yours({0x40, 0xe8, 2, 0, 0, 0, 0xc3})), "a call to the next function matches one out of your function");
+    require(!equal(next, yours(recursive)), "a call to the next function matches a recursive one");
+    // Two numbers that are the same by chance.
+    auto high = yours({0x40, 0xe8, 0xfa, 0x0f, 0x40, 0x00, 0xc3});
+    require(!equal(original(recursive), high), "a place in the original matches an offset in your section");
+}
 void watcom_fill_ends_at_an_alignment()
 {
     // `ends`: whether the bytes from `code` on are fill. Both sides start at the address.
@@ -1279,6 +1365,7 @@ int main(int argc, char** argv)
         {"tests", tests},
         {"file_scope_numbered_static_relocations", file_scope_numbered_static_relocations},
         {"a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol", a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol},
+        {"a_call_into_its_own_function_compares_by_the_row_it_lands_on", a_call_into_its_own_function_compares_by_the_row_it_lands_on},
         {"a_jump_into_an_instruction_compares_by_the_byte_it_lands_on", a_jump_into_an_instruction_compares_by_the_byte_it_lands_on},
         {"watcom_fill_ends_at_an_alignment", watcom_fill_ends_at_an_alignment},
         {"a_branch_place_compares_by_name_and_distance", a_branch_place_compares_by_name_and_distance},

@@ -255,12 +255,13 @@ class RoleComparisons:
                     if 0x66 in ins.prefix and ins.id!=x86.X86_INS_XBEGIN:
                         destination &= 0xffff
                     local = destination-(self.lifecycle.image.base+value["start"])
-                    if not call and 0<=local<value["size"]:
+                    # A call without a reference compares by its row like a jump. A stored one compares by its target.
+                    if 0<=local<value["size"] and not (call and ref is not None):
                         branch = local
                     if destination<0 or destination>(1<<64)-1:
                         self.issue(value,"Relative destination outside address domain")
                 if branch is not None:
-                    payload = ("branch",branch)
+                    payload = ("call",branch,destination) if call else ("branch",branch)
                 elif ref is not None:
                     payload = ("field",ref)
                 elif operand.type==x86.X86_OP_IMM:
@@ -305,6 +306,9 @@ class RoleComparisons:
                     shape,payload = (),arg
                 if payload[0]=="field":
                     left,right = self.symbol(payload[1],False),self.symbol(payload[1],True)
+                elif payload[0]=="call":
+                    row = boundaries.get(payload[1])
+                    left = right = ("number",payload[2]) if row is None else ("branch-row",row)
                 elif payload[0]=="branch":
                     at = payload[1]
                     if at not in boundaries or any(a<=at<a+n for k,a,n in ranges):

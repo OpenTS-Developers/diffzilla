@@ -120,7 +120,8 @@ def controls(root,source,driver,pairs,stored):
     c.one("rep-prefix-difference",lambda d,p:small(d,p,bytes.fromhex("f3a5c3"),bytes.fromhex("a5c3")),False,True)
     c.one("memory-base-difference",lambda d,p:small(d,p,bytes.fromhex("8b03c3"),bytes.fromhex("8b01c3")),False,True)
     c.one("segment-difference",lambda d,p:small(d,p,bytes.fromhex("64a100000000c3"),bytes.fromhex("65a100000000c3")),False,True)
-    c.one("internal-call-keeps-definition-identity",lambda d,p:small(d,p,bytes.fromhex("e800000000c3"),bytes.fromhex("e800000000c3")),False,True)
+    c.one("internal-call",lambda d,p:small(d,p,bytes.fromhex("e800000000c3"),bytes.fromhex("e800000000c3")),True,True)
+    c.one("different-internal-call",lambda d,p:small(d,p,bytes.fromhex("e80000000090c3"),bytes.fromhex("e80100000090c3")),False,True)
     c.one("hle-acquire-prefix",lambda d,p:small(d,p,bytes.fromhex("f2f00100c3"),bytes.fromhex("f00100c3")),False,True)
     # These guards verify decoder details independently of the native score.
     # A complete equality result must never omit vector mask/rounding controls.
