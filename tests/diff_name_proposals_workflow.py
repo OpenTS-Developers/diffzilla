@@ -73,7 +73,15 @@ def main():
             writer.writeheader()
             writer.writerows(records)
         assert {r['name'] for r in rows} == {'_new_g', '_new_arr'}, rows
-        assert all(r['ticked'] == '1' and r['current'] and r['object'] for r in rows)
+        # names-list replaces a name only when it is told to, so these rows are not ticked by themselves.
+        assert all(r['ticked'] == '0' and r['selectable'] == '1' and r['current'] and r['object'] for r in rows), rows
+        assert all('set ticked to 1 here and use names-list with --rename-ticked' in r['reason'] for r in rows), rows
+        for row in rows:
+            row['ticked'] = '1'
+        with names.open('w', newline='', encoding='utf-8') as stream:
+            writer = csv.DictWriter(stream, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(records)
         run('names-list', project, '--image', image, '--file', names, '--preview', '--rename-ticked')
         assert mapping() == before, 'Preview wrote the mapping'
         run('names-list', project, '--image', image, '--file', names, '--apply', '--rename-ticked')

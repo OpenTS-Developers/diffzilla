@@ -698,6 +698,19 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         if(error)comparison_issue=file.comparison_root+" has no readable object list. Restore access to that folder and export name proposals again.";
     }
     std::size_t function_rows = 0, outside = 0, both = 0;
+    // Name proposals leave every replacement unticked. A review has its own choice for each, so it shows them all the
+    // same, unless another row wants the address or the name.
+    std::unordered_map<std::uint64_t, std::size_t> address_rows;
+    std::unordered_map<std::string_view, std::size_t> name_rows;
+    if (plan.replacement_review)
+        for (const auto& row : file.rows) {
+            ++address_rows[row.address];
+            ++name_rows[row.name];
+        }
+    const auto reviewable = [&](const NamesListRow& row) {
+        return plan.replacement_review && !file.comparison_mapping_guard.empty() && row.second_name_of.empty() && row.current && !row.current->empty() && *row.current != row.name
+            && address_rows[row.address] == 1 && name_rows[row.name] == 1;
+    };
     std::vector<std::string> both_shown;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {
         if ((i & 4095) == 0) detail::task_checkpoint(control);
@@ -707,7 +720,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         if (!source.selectable) {
             skip(entry, source.reason.empty() ? entry.name + " cannot be applied from this list. Export the name proposals again." : source.reason); continue;
         }
-        if (!source.ticked) { skip(entry, "Not ticked."); continue; }
+        if (!source.ticked && !reviewable(source)) { skip(entry, "Not ticked."); continue; }
         if(!comparison_issue.empty()){skip(entry,"For "+entry.name+", "+comparison_issue);continue;}
         bool stale = false;
         for (const auto& object : source.objects) {

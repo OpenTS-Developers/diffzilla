@@ -271,7 +271,7 @@ For a function that is not found this way, up to three places with the same code
 
 - **Static names.** `binding` is `local` for a static. A static that several objects define, or a name that is static in one object and external in another, is not ticked. Nor is a static that relocations of two modules lead to, or of a module that is not its object's, because `names-list` skips it.
 - **One name at two addresses** is not ticked. If several objects have a function with the same name and code, they share one row.
-- **Mapped symbols.** A row that would rename a symbol needs `--rename-ticked` in `names-list`. A rename found only by code is not ticked. The binding of a mapped symbol is not proposed.
+- **Mapped symbols.** A row that would rename a symbol is not ticked, because `names-list` skips it. To apply it, set `ticked` to 1 and use `names-list` with `--rename-ticked`. The binding of a mapped symbol is not proposed.
 - **Changed inputs.** `names-list` refuses rows whose object or mapping changed after the file was written.
 - **Objects of another version.** The code of a function that has not changed is the same, so the names of a related program can be used. A function that has another name or other parameters in that version is proposed with the name of your object.
 - **Older builds** refuse a file that has rows with `proposal_record` `name-2`, which are the statics and second names.

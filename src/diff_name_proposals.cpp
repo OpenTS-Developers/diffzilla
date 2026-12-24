@@ -447,13 +447,18 @@ std::string name_proposals_csv(const NameProposalPlan& plan, const PeImage& imag
     std::string out = "address,name,kind,current,ticked,object,object_size,object_time,selectable,reason,objects,proposal_record,mapping_guard,binding,size,second_name_of\n";
     for (const auto& row : plan.rows) {
         const auto object = row.objects.empty() ? NameProposal::ObjectStamp{} : row.objects.front();
+        // The names list replaces a name only when it is told to, so such a row is the user's to tick.
+        const bool rename = row.ticked && row.action == NameProposal::Action::Rename;
+        const auto ticked = row.ticked && !rename;
+        const auto reason = rename ? "The mapping has " + row.current_name + " at this address. To replace it, set ticked to 1 here and use names-list with --rename-ticked."
+            : row.conflict.empty() && ticked ? shown_by(row) : row.conflict;
         // A build that does not know these columns would add an external name, or skip the second one.
         const bool newer = row.binding == SymbolBinding::Local || !row.second_name_of.empty();
         auto objects = nlohmann::json::array();
         for (const auto& stamp : row.objects) objects.push_back({{"path",stamp.path},{"size",stamp.size},{"time",stamp.time}});
         out += hex(image.image_base() + row.rva) + ',' + quote(row.proposed) + ','
             + (row.kind == SymbolKind::Function ? "function" : "data") + ',' + quote(row.current_name) + ','
-            + (row.ticked ? "1" : "0") + ',' + quote(object.path) + ',' + object.size + ',' + object.time + ',' + (row.selectable ? "1" : "0") + ',' + quote(row.conflict.empty() && row.ticked ? shown_by(row) : row.conflict) + ',' + quote(objects.dump()) + ',' + std::string(newer ? name_record_with_binding : "name") + ',' + plan.mapping_guard
+            + (ticked ? "1" : "0") + ',' + quote(object.path) + ',' + object.size + ',' + object.time + ',' + (row.selectable ? "1" : "0") + ',' + quote(reason) + ',' + quote(objects.dump()) + ',' + std::string(newer ? name_record_with_binding : "name") + ',' + plan.mapping_guard
             + (row.binding == SymbolBinding::Local ? ",local," : ",external,") + (row.size ? std::to_string(*row.size) : "") + ',' + (row.second_name_of.empty() ? "" : quote(row.second_name_of)) + "\n";
     }
     for(const auto& object:plan.comparison_objects)
