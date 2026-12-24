@@ -345,7 +345,7 @@ private:
         if (gap.last || !gap.next.symbol || same_function(gap, flow) || next_is_a_function(gap, flow.runs_into_next)) {
             result.end = OriginalEnd::Proven;
             result.fill = static_cast<std::uint32_t>(gap.next.begin - gap.end);
-        } else if (const auto place = unclear_use(gap)) fail(OriginalEnd::NextUnclear, *place);
+        } else if (const auto place = unclear_use(gap, flow.runs_into_next)) fail(OriginalEnd::NextUnclear, *place);
         else fail(tables_.fields.empty() ? OriginalEnd::NoRelocations : OriginalEnd::NextUnused);
     }
 
@@ -522,12 +522,17 @@ private:
         return {};
     }
 
+    // If a function runs into the next one, its own calls and pointers can also lead to a part of itself.
+    static bool from_outside(const Gap& gap, bool runs_into_next, std::uint32_t source)
+    {
+        return !runs_into_next || source < gap.begin || source >= gap.end;
+    }
+
     // A name alone doesn't say that a function starts there: it can be on a part of the function before it that only
     // other functions jump to. A call from code that some function reaches does, and so does a pointer outside jump tables.
     bool next_is_a_function(const Gap& gap, bool runs_into_next) const
     {
-        // If this one runs into it, its own calls and pointers can also lead to a part of itself.
-        const auto counts = [&](std::uint32_t source) { return !runs_into_next || source < gap.begin || source >= gap.end; };
+        const auto counts = [&](std::uint32_t source) { return from_outside(gap, runs_into_next, source); };
         for (const auto& call : std::ranges::equal_range(reached_.calls(), gap.next.entry, {}, &detail::ReachedCode::Transfer::target))
             if (counts(call.source)) return true;
         for (std::size_t n = 0; n < std::min(gap.calls.size(), uses_tried); ++n)
@@ -540,11 +545,12 @@ private:
     }
 
     // The first place that may call or point to the next function, but where the code analysis doesn't get to.
-    std::optional<std::uint32_t> unclear_use(const Gap& gap) const
+    std::optional<std::uint32_t> unclear_use(const Gap& gap, bool runs_into_next) const
     {
         for (const auto source : gap.calls)
-            if (!no_transfer(source)) return source;
+            if (from_outside(gap, runs_into_next, source) && !no_transfer(source)) return source;
         for (const auto field : gap.pointers) {
+            if (!from_outside(gap, runs_into_next, field)) continue;
             const auto user = function_at(field);
             const bool slot = tables_.covering(field) || (user && std::ranges::any_of(user->tables, [&](const DiscoveryTable& table) {
                 return field >= table.span.start.value && field < table.span.end;

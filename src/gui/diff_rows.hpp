@@ -44,7 +44,7 @@ inline QString bytes_match_tip_with(const QJsonObject& missing, std::uint32_t im
         const auto bytes = missing["bytes"].toInteger();
         const auto amount = bytes == 1 ? QStringLiteral("1 byte") : QString("%1 bytes").arg(bytes);
         if (!bytes) add = QString("The code at %1 belongs to nothing in the mapping. If a function starts there, add it.").arg(at);
-        else if (!missing.contains("next_rva")) add = QString("%1 at %2 belong to nothing in the mapping. If a function starts there, add it.").arg(amount, at);
+        else if (name.isEmpty() && !missing.contains("next_rva")) add = QString("%1 at %2 belong to nothing in the mapping. If a function starts there, add it.").arg(amount, at);
         else add = QString("%1 at %2, in front of the next function %3, belong to nothing in the mapping. If a function starts there, add it.").arg(amount, at, next);
     } else if (reason == "jump-tables")
         add = QString("The next function %1 has jump tables at %2. Record them: save the output of <b>diffzilla symbol-leads --preview</b>, "
