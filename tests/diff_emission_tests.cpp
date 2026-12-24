@@ -382,6 +382,9 @@ void a_fold_member_decides_which_static_the_original_uses(const std::filesystem:
             auto base = d::read_symbol(object, d::select_base_symbol(object, model, target));
             d::resolve_reference_addresses(base, model, nullptr, d::reference_unit(model, target));
             const auto one = d::compare(target, base);
+            const bool told = std::ranges::any_of(one.rows, [&](const auto& r) {
+                return std::ranges::any_of(r.causes, [&](const auto& c) { return c.find("Your object needs its own static " + called) != c.npos; }); });
+            require(told == (std::string_view(test.name) == "own-static-undefined"), "The cause doesn't say which static your object needs");
             for (const auto& [way, match] : {std::pair{"image mode", row->at("state") == "matched"},
                                              std::pair{"diff", one.complete && one.strict_percent == 100}})
                 if (match != test.match) throw std::runtime_error(label + ": " + way + (match ? " matched" : " didn't match") + "\n" + row->dump());

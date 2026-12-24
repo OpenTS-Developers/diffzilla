@@ -410,6 +410,17 @@ std::string other_symbol_cause(const Reference& yours)
     return "Your object refers to " + name + " in another object, but the mapping says it is a static, which no other object can use. If "
         + name + " is not a static in the original, set its binding to External";
 }
+// The original's own static against an external of that name in your object.
+bool needs_own_static(const Reference* original, const Reference* yours)
+{
+    return original && yours && original->mapped_own_static && yours->coff_undefined_external && original->target_name == yours->target_name;
+}
+std::string own_static_cause(const Reference& yours)
+{
+    const auto name = yours.target_name.substr(0, 256);
+    return "Your object refers to " + name + " in another object, but in the mapping it is a static of the original's own module. Your object "
+        "needs its own static " + name + ". If " + name + " is not a static in the original, set its binding, or the binding of its fold member, to External";
+}
 // The contents decide for a numbered name, and the other references of the function for a static guard.
 bool unproved_static(const Reference* original, const Reference* yours)
 {
@@ -2437,6 +2448,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             const bool foreign = l && r && !same && (other_symbol(*l, *r, options.criteria) || other_module_static(l, nullptr, r, options.criteria));
             if (foreign && result.annotations.size() < 256)
                 result.annotations.push_back({"Field at +" + hex(offset) + ": " + other_symbol_cause(*r)});
+            else if (!same && needs_own_static(l, r) && result.annotations.size() < 256)
+                result.annotations.push_back({"Field at +" + hex(offset) + ": " + own_static_cause(*r)});
             else if (!same && place == MappedPlace::Named && result.annotations.size() < 256)
                 result.annotations.push_back({"Field at +" + hex(offset) + ": " + mapped_place_cause(*l, *r)});
             if (l && r && (l->type == 7) != (r->type == 7) && result.diagnostics.size() < 256)
@@ -2889,10 +2902,12 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                         ? "Missing absolute reference to __except_list at fs:[0]; add and accept it in the native mapping"
                         : foreign ? other_symbol_cause(*r.reference)
                         : observed_field ? std::string(diff::observed_cause)
+                        : needs_own_static(l.reference,r.reference) ? own_static_cause(*r.reference)
                         : "Arithmetic-compatible mapping reference differs; review required");}
                     else {
                         code_penalty+=penalty;
                         if (foreign) row.causes.push_back(other_symbol_cause(*r.reference));
+                        else if (needs_own_static(l.reference, r.reference)) row.causes.push_back(own_static_cause(*r.reference));
                         if (!weak_contract_equal(l.reference, r.reference, options.criteria))
                             row.causes.push_back("Weak external contract differs");
                     }
@@ -2906,6 +2921,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                         else if(result.masked) {
                             ++result.masked->established_causes;
                             row.masked_causes.push_back(cause?(observed_field?std::string(diff::observed_cause)
+                                    :needs_own_static(l.reference,r.reference)?own_static_cause(*r.reference)
                                     :"Arithmetic-compatible mapping reference differs; review required")
                                 :"Mapping reference differs after excluding masked instruction-shape bytes; review required");
                         }
