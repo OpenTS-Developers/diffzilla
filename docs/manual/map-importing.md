@@ -28,6 +28,8 @@ Some programs were released with the linker's debug information still in the fil
 
 Check two things after the import. When several names share an address, all of them are skipped: they are aliases, and you can add them with the **second_name_of** column. A table inside the code segment has the linker's mark for code, so it is added as a function.
 
+Statics are added as statics, because the linker marks them. If the mapping already has one of them as an external name, for example from a list without **binding**, the import corrects its binding when no module owns it. For a symbol in a module, change **Binding** in the mapper.
+
 If the executable has no such information, the window says so.
 
 ## Import it in the mapper

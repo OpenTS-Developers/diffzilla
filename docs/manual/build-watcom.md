@@ -16,13 +16,15 @@ The compiler tells diffzilla how to read the original. Names then follow Watcom'
 ## Name the functions
 
 1. Choose **File > Import names list…**.
-2. If the original was linked with debug information, choose the original itself. It has the names of its functions and variables. See [Use the names in a Watcom executable](map-importing.md#use-the-names-in-a-watcom-executable).
+2. If the original was linked with debug information, choose the original itself. It has the names of its functions and variables, and says which of them are statics. See [Use the names in a Watcom executable](map-importing.md#use-the-names-in-a-watcom-executable).
 3. Otherwise choose a CSV names list, or define the first function by hand in the mapper. If you have source for much of the program and no names, let your objects [name the original](map-without-names.md).
 
 In a CSV list that you make from the linker map of your own build, set `binding` to `local` for each static, and put the first name in `second_name_of` for each further name at an address. A map that was linked with `option statics` has an `s` behind the address of each static. Without `binding`, a static of your object doesn't pair with the name in the mapping. Without `second_name_of`, the second name isn't added, and calls that use it differ, such as `operator delete[]` beside `operator delete` or `_nfree_` beside `free_`. See the [names list columns](../reference/cli-mapping.md#file-format).
 
 - **Addresses.** The map gives a section and an offset, such as `0001:00000030`. The list needs the virtual address: add the offset to the address where that section starts in the original. If the first section starts at `0x401000`, `0001:00000030` is `0x401030`.
 - **A static beside another name.** A second name in a list is always external, and an address with a static can't get one. So a list can add only one name there: put in the one that your objects use most. If they use the other too, add it with an [edit request](map-code-and-data.md#give-an-address-a-second-linkage-name), with `binding = "local"` for a static.
+- **Static initializers.** Every module has its own `W?.fn_init$n()v`. A list can't have one name at two addresses, so add only the one you are working on.
+- **Sizes.** Neither a map nor the debug information has sizes. For functions, see [Make a function match](#make-a-function-match). Variables get theirs from the `size` column, or from your objects with the [name proposals](#make-a-function-match).
 
 A name has to be the one in your object. Watcom puts an underscore behind the name of a C function (`update_`) and in front of the name of a C variable (`_factor`). It writes a C++ name as `W?update$n(i)v`.
 
@@ -64,6 +66,17 @@ If one object needs another tool or other options, give it a command under **Thi
 6. Open the object again and press **F7**. diffzilla builds it and compares it again.
 
 The messages of the compilers and Turbo Assembler appear on the **Issues** tab with their file and line. Those of `wlink` and `wmake` appear there without one, because the tools don't give it. `wlink` calls an undefined name a warning. diffzilla shows it as an error, because the program can't run.
+
+## Add the library objects
+
+The original also has functions from Watcom's libraries. To compare them, put their objects into the objects folder.
+
+1. Find out which library modules are in the original. A linker map lists them behind `Module:`, such as `clib3r.lib(cstrtwnt)`.
+2. Copy the library to an empty folder and extract these modules there with `wlib`, such as `wlib clib3r.lib *cstrtwnt`. It writes `cstrtwnt.obj`.
+3. Put the files into a folder of their own below the objects folder, such as `clib3r\cstrtwnt.obj`. That path becomes the path of the module when you create it.
+
+- **Only modules that were linked.** Take an object that the original doesn't have out of the folder. Its names compete with those of the other objects, and the report then has rows that say that several objects define a symbol.
+- **Objects that can't be read.** **Create module** leaves them out and says which. This includes 16-bit modules and objects in the Easy OMF format, such as those of `emu387.lib`. Take them out of the folder to get rid of the message.
 
 ## Make a function match
 
