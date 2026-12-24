@@ -513,14 +513,9 @@ BuildPanel::~BuildPanel()
 {
     timer_->stop();
     source_watcher_.reset();
-    if (source_worker_.joinable()) {
-        source_worker_.request_stop();
-        source_worker_.join();
-    }
-    if (source_reader_.joinable()) {
-        source_reader_.request_stop();
-        source_reader_.join();
-    }
+    for (auto& worker : source_threads_)
+        worker.thread.request_stop();
+    source_threads_.clear();
     if (worker_.joinable()) {
         worker_.request_stop();
         approvals_->revoke_all();
@@ -963,7 +958,8 @@ void BuildPanel::build(build::BuildAction action)
         build_started_ = fs::file_time_type::clock::now();
         if (!automatic) {
             source_repeats_ = 0;
-            source_waiting_ = source_middle_build_ = false;
+            source_wait_status_.clear();
+            source_middle_build_ = false;
             const auto watched = build::select_build_command(commands, object != nullptr, build::BuildAction::OpenObject);
             if (selected.slot == build::BuildCommandSlot::Everything || (watched.selected && watched.selected->slot == selected.slot)) {
                 // This build reads the changes that wait. A change after this moment counts as new.
@@ -1199,8 +1195,7 @@ void BuildPanel::set_source_watch(bool on)
 void BuildPanel::stop_source_watch(const QString& why)
 {
     ++source_generation_;
-    if (source_worker_.joinable())
-        source_worker_.request_stop();
+    source_worker_.request_stop();
     source_watcher_.reset();
     source_index_.reset();
     source_scan_.reset();
@@ -1208,7 +1203,8 @@ void BuildPanel::stop_source_watch(const QString& why)
     source_pending_ = {};
     source_contents_.clear();
     source_repeats_ = 0;
-    source_waiting_ = source_middle_build_ = false;
+    source_wait_status_.clear();
+    source_middle_build_ = false;
     source_scan_build_.reset();
     source_during_.clear();
     ++source_read_;
@@ -1267,16 +1263,13 @@ void BuildPanel::start_source_scan()
             need(!out.empty(), "No object source could be resolved");
             return out;
         };
-    if (source_worker_.joinable()) {
-        source_worker_.request_stop();
-        source_worker_.join();
-    }
+    source_worker_.request_stop();
     const auto generation = ++source_generation_;
     auto state = std::make_shared<SourceScanState>();
     source_scan_ = state;
     if (!state_ || !state_->keep_failure_message)
         status_->setText(source_object_ ? "Scanning the object's includes…" : "Scanning the objects' includes…");
-    source_worker_ = std::jthread([this, state, generation, units = std::move(units)](std::stop_token stop) {
+    source_worker_ = start_source_thread([this, state, generation, units = std::move(units)](std::stop_token stop) {
         try {
             auto index = std::make_shared<const build::SourceWatchIndex>(build::index_source_watch(units(stop), stop));
             const std::lock_guard lock(state->mutex);
@@ -1364,19 +1357,19 @@ void BuildPanel::source_scan_done(std::uint64_t generation)
                 source_contents_.emplace(key, file.content);
         }
     if (!missed.empty())
-        source_changed(std::move(missed), false);
+        source_changed(std::move(missed), false, after_build.has_value());
     look_at_source_changes();
     // A file can also change after the scan read it and before its folder was watched.
-    const auto check_late = [this, generation] {
+    const auto check_late = [this, generation, from_build = after_build.has_value()] {
         if (generation != source_generation_ || !source_index_)
             return;
-        source_worker_ = std::jthread([this, generation, index = source_index_](std::stop_token stop) {
+        source_worker_ = start_source_thread([this, generation, from_build, index = source_index_](std::stop_token stop) {
             auto late = build::changed_since_scan(*index, stop);
             if (late.empty() || stop.stop_requested())
                 return;
-            QMetaObject::invokeMethod(this, [this, generation, late = std::move(late)]() mutable {
+            QMetaObject::invokeMethod(this, [this, generation, from_build, late = std::move(late)]() mutable {
                 if (generation == source_generation_)
-                    source_changed(std::move(late), false);
+                    source_changed(std::move(late), false, from_build);
             }, Qt::QueuedConnection);
         });
     };
@@ -1396,18 +1389,21 @@ void BuildPanel::source_scan_done(std::uint64_t generation)
                                       ? ""
                                       : "; a macro #include leaves some inputs unknown"));
 }
-void BuildPanel::source_changed(std::vector<fs::path> paths, bool untrusted)
+void BuildPanel::source_changed(std::vector<fs::path> paths, bool untrusted, bool from_build)
 {
     if (!source_index_)
         return;
     auto& pending = source_pending_;
     untrusted = untrusted || pending.changes.size() + paths.size() > 4096;
     pending.untrusted = pending.untrusted || untrusted;
-    if (active_) {
+    // A notification can arrive just after the build that wrote the file, and the clock of a share can differ from this
+    // one, so the file time does not always say so.
+    constexpr std::chrono::seconds just_after{2};
+    if (active_ || from_build || (build_end_ && std::chrono::steady_clock::now() - *build_end_ < just_after)) {
         pending.untrusted_inside = pending.untrusted_inside || untrusted;
         for (const auto& path : paths) {
             auto key = detail::include_scan_key(path);
-            if (source_known_.contains(key))
+            if (active_ && source_known_.contains(key))
                 source_during_.emplace(key, path);
             pending.inside.insert(std::move(key));
         }
@@ -1426,15 +1422,39 @@ void BuildPanel::look_at_source_changes()
     if (!source_pending_.empty())
         source_quiet_->start(750);
 }
+std::stop_source BuildPanel::start_source_thread(std::function<void(std::stop_token)> work)
+{
+    std::erase_if(source_threads_, [](const SourceThread& worker) { return worker.done->load(); });
+    auto& added = source_threads_.emplace_back(SourceThread{std::make_shared<std::atomic<bool>>(false), {}});
+    added.thread = std::jthread([done = added.done, work = std::move(work)](std::stop_token stop) {
+        work(stop);
+        *done = true;
+    });
+    return added.thread.get_stop_source();
+}
+void BuildPanel::forget_source_changes()
+{
+    source_pending_ = {};
+    if (const auto shown = std::exchange(source_wait_status_, {}); !shown.isEmpty() && status_->text() == shown)
+        status_->setText("No watched file differs from the last build.");
+}
+void BuildPanel::show_source_wait(const QString& status)
+{
+    source_wait_status_ = status;
+    status_->setText(status);
+}
 void BuildPanel::read_sources(std::map<std::string, fs::path> files, std::function<void(const SourceContents&)> done)
 {
     source_reading_ = true;
-    source_reader_ = std::jthread([this, read = ++source_read_, files = std::move(files), done = std::move(done)](std::stop_token stop) {
+    source_reader_.request_stop();
+    source_reader_ = start_source_thread([this, read = ++source_read_, files = std::move(files), done = std::move(done)](std::stop_token stop) {
         SourceContents contents;
         for (const auto& [key, path] : files) {
             if (stop.stop_requested())
                 return;
-            contents.emplace(key, detail::read_file_content(path));
+            std::error_code error;
+            const auto written = fs::last_write_time(path, error);
+            contents.emplace(key, SourceFile{detail::read_file_content(path), error ? std::nullopt : std::optional(written)});
         }
         // The destructor joins this thread before the panel goes away.
         QMetaObject::invokeMethod(this, [this, read, contents = std::move(contents), done] {
@@ -1454,7 +1474,7 @@ void BuildPanel::check_changes_during_build()
     read_sources(std::exchange(source_during_, {}), [this](const SourceContents& contents) {
         for (const auto& [key, now] : contents)
             if (const auto before = source_contents_.find(key);
-                before != source_contents_.end() && now && now->size && before->second != *now)
+                before != source_contents_.end() && now.content && now.content->size && before->second != *now.content)
                 source_pending_.middle.insert(key);
         if (!active_)
             look_at_source_changes();
@@ -1488,7 +1508,7 @@ void BuildPanel::act_on_source_changes()
             if (auto key = detail::include_scan_key(path); !unread.contains(key))
                 files.emplace(std::move(key), path);
         if (files.empty()) {
-            source_pending_ = {};
+            forget_source_changes();
             return;
         }
     }
@@ -1514,10 +1534,8 @@ void BuildPanel::start_source_build(const SourceContents& contents)
     const auto settle = [&] {
         for (const auto& [key, path] : changed)
             source_contents_.erase(key);
-        source_pending_ = {};
         source_repeats_ = 0;
-        if (std::exchange(source_waiting_, false))
-            status_->setText("No watched file differs from the last build.");
+        forget_source_changes();
     };
     if (untrusted)
         reason = "Started because a folder notification could not be read; any watched file may have changed.";
@@ -1532,17 +1550,15 @@ void BuildPanel::start_source_build(const SourceContents& contents)
             if (now == contents.end() || changed.contains(key))
                 continue;
             const auto before = source_contents_.find(key);
-            const bool differs = !now->second || before == source_contents_.end() || before->second != *now->second;
+            const auto& [content, written] = now->second;
+            const bool differs = !content || before == source_contents_.end() || before->second != *content;
             // A build that writes a file in steps ends with the content it started with. It costs one more build only.
             if (!differs && !(pending.middle.contains(key) && (own.contains(key) || !source_middle_build_)))
                 continue;
             only_middle = only_middle && !differs;
             changed.emplace(key, path);
             paths.push_back(path);
-            // A notification can arrive just after the build that wrote the file.
-            std::error_code error;
-            const auto written = fs::last_write_time(path, error);
-            inside = inside || pending.inside.contains(key) || (!error && written >= build_started_ && written <= build_ended_);
+            inside = inside || pending.inside.contains(key) || (written && *written >= build_started_ && *written <= build_ended_);
         }
         const auto plan = build::plan_source_changes(*source_index_, paths);
         // A command for one object cannot rebuild a PCH; Build everything builds the creator and its users.
@@ -1577,19 +1593,17 @@ void BuildPanel::start_source_build(const SourceContents& contents)
     // A build that writes its own inputs differently each time starts the next one without end, and nothing says
     // whether the build or the user changed a file. So the builds go on, with a longer wait between them.
     const int repeats = inside ? source_repeats_ + 1 : 0;
-    const auto longest = source_build_wait(repeats);
-    const auto left = build_ended_ + longest - fs::file_time_type::clock::now();
-    if (left > left.zero()) {
-        // The clock can have been set back since the build.
-        const auto wait = std::min(longest, std::chrono::ceil<std::chrono::milliseconds>(left));
-        source_waiting_ = true;
-        status_->setText(QString("%1 changed. Files changed during several builds in a row, so the next build starts at %2. "
+    const auto now = std::chrono::steady_clock::now();
+    const auto next = build_end_.value_or(now) + source_build_wait(repeats);
+    if (next > now) {
+        const auto wait = std::chrono::ceil<std::chrono::milliseconds>(next - now);
+        show_source_wait(QString("%1 changed. Files changed during several builds in a row, so the next build starts at %2. "
                                  "Press Build to start it now.")
                              .arg(names, QTime::currentTime().addMSecs(static_cast<int>(wait.count())).toString("HH:mm:ss")));
         source_quiet_->start(wait);
         return;
     }
-    source_waiting_ = false;
+    source_wait_status_.clear();
     auto taken = std::exchange(source_pending_, {});
     const auto last_start = build_started_;
     QPointer<BuildPanel> self(this);
@@ -1603,7 +1617,7 @@ void BuildPanel::start_source_build(const SourceContents& contents)
     if (build_started_ == last_start) {
         // Another program has the build lock, for example. The changes wait for the next try.
         source_pending_ = std::move(taken);
-        status_->setText(status_->text() + QString(" The change to %1 is built after that.").arg(untrusted ? "watched files" : names));
+        show_source_wait(status_->text() + QString(" The change to %1 is built after that.").arg(untrusted ? "watched files" : names));
         const auto retry = property("sourceBuildRetryWait");
         source_quiet_->start(retry.isValid() ? retry.toInt() : 5000);
         return;
@@ -1612,9 +1626,9 @@ void BuildPanel::start_source_build(const SourceContents& contents)
     source_middle_build_ = only_middle;
     if (untrusted)
         source_contents_.clear();
-    for (const auto& [key, content] : contents)
-        if (content)
-            source_contents_.insert_or_assign(key, *content);
+    for (const auto& [key, file] : contents)
+        if (file.content)
+            source_contents_.insert_or_assign(key, *file.content);
         else
             source_contents_.erase(key);
     output_->appendPlainText(reason);
@@ -1735,6 +1749,7 @@ void BuildPanel::poll()
     timer_->stop();
     active_ = false;
     build_ended_ = fs::file_time_type::clock::now();
+    build_end_ = std::chrono::steady_clock::now();
     pending_ = false;
     release_locks();
     const bool success = result && result->status == detail::ProcessStatus::Completed && result->exit_code == 0;

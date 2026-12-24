@@ -19,6 +19,7 @@
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFocusEvent>
@@ -49,6 +50,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QUuid>
+#include <atomic>
 #include <deque>
 #include <fstream>
 #include <iostream>
@@ -61,6 +63,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <windows.h>
+#include <winioctl.h>
 #ifdef _DEBUG
 #include <crtdbg.h>
 #endif
@@ -76,6 +79,13 @@ struct WorkerProbe
     {
         panel.source_watch_rearm_ = std::move(control);
     }
+    // As if the clock had been set back since the last build.
+    static void set_clock_back(gui::BuildPanel& panel, std::chrono::minutes by)
+    {
+        panel.build_started_ += by;
+        panel.build_ended_ += by;
+    }
+    static void lose_notification(gui::BuildPanel& panel) { panel.source_changed({}, true); }
     static void ask(gui::BuildPanel& panel, std::function<bool(const BuildApprovalRequest&)> answer)
     {
         panel.ask_ = std::move(answer);
@@ -319,6 +329,8 @@ struct CopyBuild {
     QTemporaryDir directory;
     std::unique_ptr<Workspace> project;
     std::unique_ptr<QSignalSpy> finished;
+    // Connections of a test end with it.
+    QObject receiver;
     CopyBuild(int before, int after, const std::string& headers = {}, const std::map<QString, QByteArray>& files = {})
     {
         write("u.cpp", "#include \"gen.h\"\n");
@@ -1267,6 +1279,103 @@ class GuiBuildTests : public QObject
         header(8);
         QTRY_VERIFY2_WITH_TIMEOUT(f.built("header_8;", 7), qPrintable(f.project->status()), 15000);
     }
+    void a_clock_set_back_does_not_delay_a_build()
+    {
+        CopyBuild f(0, 1, "+gen.h");
+        CopyBuild::set_waits(*f.project->panel, 4000, 4000);
+        QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
+        const auto header = [&](int n) { f.write("gen.h", "int header_" + QByteArray::number(n) + ";\n"); };
+        header(1);
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("header_1;", 1), qPrintable(f.project->status()), 15000);
+        QTest::qWait(3000);
+        Probe::set_clock_back(*f.project->panel, std::chrono::minutes(10));
+        // An ordinary edit does not wait.
+        header(2);
+        QTRY_VERIFY_WITH_TIMEOUT(f.project->panel->running() && f.built().contains("header_2;"), 15000);
+        const auto waits = [&] { return f.project->status().contains("Files changed during several builds in a row"); };
+        header(3);
+        for (int n = 3; n <= 5; ++n) {
+            QTRY_VERIFY_WITH_TIMEOUT(f.project->panel->running() && f.built().contains(QString("header_%1;").arg(n)), 15000);
+            header(n + 1);
+        }
+        // A wait still ends when it should.
+        QTRY_VERIFY2_WITH_TIMEOUT(waits(), qPrintable(f.project->status()), 15000);
+        QCOMPARE(f.finished->count(), 5);
+        Probe::set_clock_back(*f.project->panel, std::chrono::minutes(10));
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("header_6;", 6), qPrintable(f.project->status()), 15000);
+    }
+    void changes_reported_just_after_a_build_count_as_made_during_it_data()
+    {
+        QTest::addColumn<bool>("lost");
+        QTest::newRow("written on a share with another clock") << false;
+        QTest::newRow("a notification that could not be read") << true;
+    }
+    void changes_reported_just_after_a_build_count_as_made_during_it()
+    {
+        QFETCH(bool, lost);
+        CopyBuild f(0, 0);
+        CopyBuild::set_waits(*f.project->panel, 600000, 600000);
+        QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
+        int written = 0;
+        connect(f.project->panel.get(), &BuildPanel::finished, &f.receiver, [&] {
+            QTimer::singleShot(100, &f.receiver, [&] {
+                if (lost)
+                    return Probe::lose_notification(*f.project->panel);
+                f.write("gen.h", "int written_" + QByteArray::number(++written) + ";\n");
+                fs::last_write_time(path(f.directory.filePath("gen.h")), fs::file_time_type::clock::now() + std::chrono::hours(1));
+            });
+        });
+        f.edit(1);
+        QTRY_VERIFY2_WITH_TIMEOUT(f.project->status().contains(" changed. Files changed during several builds in a row") ||
+                                      f.finished->count() > 4,
+                                  qPrintable(f.project->status()), 60000);
+        QCOMPARE(f.finished->count(), 4);
+        QTest::qWait(2000);
+        QCOMPARE(f.finished->count(), 4);
+    }
+    void turning_the_watch_off_and_on_does_not_wait_for_a_read_that_hangs()
+    {
+#ifndef _WIN32
+        QSKIP("Needs a Windows oplock");
+#else
+        CopyBuild f(0, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
+        // Opening a file with an oplock waits until its owner closes it, as a file on a dead share does.
+        const auto file = CreateFileW(path(f.directory.filePath("gen.h")).c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                      FILE_FLAG_OVERLAPPED, nullptr);
+        QVERIFY(file != INVALID_HANDLE_VALUE);
+        OVERLAPPED request{};
+        request.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        const auto close_event = qScopeGuard([&] { CloseHandle(request.hEvent); });
+        const bool locked = !DeviceIoControl(file, FSCTL_REQUEST_BATCH_OPLOCK, nullptr, 0, nullptr, 0, nullptr, &request) &&
+                            GetLastError() == ERROR_IO_PENDING;
+        // On its own thread, so that a window that waits for the read fails the test and does not hang it.
+        std::atomic<bool> release = false;
+        std::jthread owner([&] {
+            for (int n = 0; n < 600 && !release; ++n)
+                Sleep(10);
+            CloseHandle(file);
+        });
+        const auto done = qScopeGuard([&] { release = true; });
+        QVERIFY(locked);
+        auto* toggle = f.project->find<QCheckBox>("buildOnSourceChange");
+        toggle->setChecked(false);
+        toggle->setChecked(true);
+        QVERIFY2(WaitForSingleObject(request.hEvent, 5000) == WAIT_OBJECT_0, "The scan did not open the file");
+        QElapsedTimer time;
+        time.start();
+        toggle->setChecked(false);
+        toggle->setChecked(true);
+        const auto elapsed = time.elapsed();
+        QVERIFY2(elapsed < 2000, qPrintable(QString("%1 ms").arg(elapsed)));
+        QVERIFY(!f.watching());
+        release = true;
+        QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
+        f.edit(1);
+        QTRY_VERIFY2_WITH_TIMEOUT(f.built("edit_1;", 1), qPrintable(f.project->status()), 15000);
+#endif
+    }
     void an_edit_to_a_new_header_during_a_build_is_built_data()
     {
         QTest::addColumn<QString>("header");
@@ -1316,6 +1425,24 @@ class GuiBuildTests : public QObject
         QCOMPARE(f.finished->count(), 0);
         other.reset();
         QTRY_VERIFY2_WITH_TIMEOUT(f.built("edit_1;", 1), qPrintable(f.project->status()), 15000);
+    }
+    void a_change_undone_while_another_build_has_the_lock_clears_the_status()
+    {
+        CopyBuild f(0, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(f.watching(), 15000);
+        f.project->panel->setProperty("sourceBuildRetryWait", 1000);
+        const auto original = read_file(f.directory.filePath("u.cpp")).toUtf8();
+        const auto locks = path(f.project->panel->coordination_directory());
+        fs::create_directories(locks);
+        const auto other = build::try_acquire_build_gate(locks, build::BuildGateMode::TypeBuild);
+        QVERIFY(other.has_value());
+        f.edit(1);
+        QTRY_VERIFY2_WITH_TIMEOUT(f.project->status().endsWith(" The change to u.cpp is built after that."), qPrintable(f.project->status()), 15000);
+        f.write("u.cpp", original);
+        QTRY_COMPARE_WITH_TIMEOUT(f.project->status(), QString("No watched file differs from the last build."), 15000);
+        QTest::qWait(1500);
+        QCOMPARE(f.project->status(), QString("No watched file differs from the last build."));
+        QCOMPARE(f.finished->count(), 0);
     }
     void a_source_changed_back_during_a_build_is_built_again()
     {

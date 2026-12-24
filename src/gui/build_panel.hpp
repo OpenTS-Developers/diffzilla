@@ -9,13 +9,17 @@
 #include "diffzilla/diff_object_settings.hpp"
 #include <QPointer>
 #include <QWidget>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <stop_token>
 #include <thread>
+#include <vector>
 class QAction;
 class QCheckBox;
 class QLabel;
@@ -133,16 +137,28 @@ class BuildPanel final : public QWidget
     void stop_source_watch(const QString& why);
     void start_source_scan();
     void source_scan_done(std::uint64_t generation);
-    void source_changed(std::vector<std::filesystem::path>, bool rescan);
+    // from_build: the scan after a build found the changes, so the build may have made them.
+    void source_changed(std::vector<std::filesystem::path>, bool rescan, bool from_build = false);
     // Reads the waiting changes on a worker, then calls start_source_build().
     void act_on_source_changes();
-    using SourceContents = std::map<std::string, std::optional<detail::FileContent>>;
+    struct SourceFile {
+        std::optional<detail::FileContent> content;
+        std::optional<std::filesystem::file_time_type> written;
+    };
+    using SourceContents = std::map<std::string, SourceFile>;
     // Starts a build when a waiting change differs from the last build, now or after a wait.
     void start_source_build(const SourceContents&);
     // Records which files changed during a build now differ from what the build started with.
     void check_changes_during_build();
     // Reads files on a worker, by include_scan_key. One read at a time; changes that wait are looked at again after it.
     void read_sources(std::map<std::string, std::filesystem::path>, std::function<void(const SourceContents&)> done);
+    // Runs work on its own thread and returns what stops it. Never waits for an earlier thread, which can hang in a read
+    // of a network share that is gone; the destructor joins them all.
+    std::stop_source start_source_thread(std::function<void(std::stop_token)> work);
+    // Drops the waiting changes, because the last build read what they contain.
+    void forget_source_changes();
+    // Shows that the next automatic build waits.
+    void show_source_wait(const QString& status);
     // Looks at the waiting changes once the folders have been quiet for a while.
     void look_at_source_changes();
     // How long after a build the next one starts, when changes during a build started this many in a row.
@@ -195,7 +211,13 @@ class BuildPanel final : public QWidget
     QTimer* source_quiet_ = nullptr;
     std::unique_ptr<SourceChangeWatcher> source_watcher_;
     std::shared_ptr<SourceScanState> source_scan_;
-    std::jthread source_worker_;
+    struct SourceThread {
+        std::shared_ptr<std::atomic<bool>> done;
+        std::jthread thread;
+    };
+    std::vector<SourceThread> source_threads_;
+    // Stops the newest include scan, or the check after it.
+    std::stop_source source_worker_{std::nostopstate};
     std::shared_ptr<const build::SourceWatchIndex> source_index_;
     std::string source_key_;
     bool source_object_ = false;
@@ -203,7 +225,7 @@ class BuildPanel final : public QWidget
     // Changes that no build has started for yet.
     struct SourcePending {
         std::vector<std::filesystem::path> changes;
-        // By include_scan_key: those that arrived during a build, and those that had another content for a while. The
+        // By include_scan_key: those that arrived during a build or just after it, and those that had another content for a while. The
         // compiler may have read that content, so they need another build even when they are changed back.
         std::set<std::string> inside, middle;
         // A notification could not be read, so any watched file may have changed; and whether that was during a build.
@@ -221,13 +243,15 @@ class BuildPanel final : public QWidget
     std::set<std::string> source_known_;
     // Automatic builds in a row that changes during the build before each one started.
     int source_repeats_ = 0;
-    // The next automatic build waits, as the status says.
-    bool source_waiting_ = false;
-    std::jthread source_reader_;
+    // The status that says that the next automatic build waits; empty when none does.
+    QString source_wait_status_;
+    std::stop_source source_reader_{std::nostopstate};
     bool source_reading_ = false;
     std::uint64_t source_read_ = 0;
     // The start of the build that the running include scan follows.
     std::optional<std::filesystem::file_time_type> source_scan_build_;
+    // Compared with file times only: this clock can be set back.
     std::filesystem::file_time_type build_started_{}, build_ended_{};
+    std::optional<std::chrono::steady_clock::time_point> build_end_;
 };
 } // namespace diffzilla::gui
