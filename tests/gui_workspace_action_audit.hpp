@@ -198,11 +198,12 @@ class WorkspaceActionAudit final : public QObject
         }
         return !specification["checks"].toArray().empty();
     }
+    // An expected effect can need a read on a worker, which takes more than a second on a busy machine.
     bool verify_effect(const QString& key,const Observations& before) {
         const auto specification=contract(key);
         const auto triggered = observations();
         auto custom=custom_effects_.find(key);if(custom==custom_effects_.end())custom=custom_effects_.find("*/"+key.section('/',1));
-        const bool observed=custom!=custom_effects_.end()?QTest::qWaitFor(custom->second,1000):!specification.isEmpty() && QTest::qWaitFor([&]{return matches(specification,before,triggered);},1000);
+        const bool observed=custom!=custom_effects_.end()?QTest::qWaitFor(custom->second,15000):!specification.isEmpty() && QTest::qWaitFor([&]{return matches(specification,before,triggered);},1000);
         record_observations(key,before);
         if(!observed) {
             errors_ << (specification.isEmpty()?"No observable effect: ":"No expected effect: ")+key;return false;

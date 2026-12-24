@@ -2176,6 +2176,12 @@ class ActionInventoryTests final : public QObject
                         linked_tabs->setCurrentIndex(6);
                         QTRY_VERIFY_WITH_TIMEOUT(linked->findChild<QTableWidget*>("linkedDiffRuleFindings")->isVisible(),15000);
                     }
+                    if(command=="linkedDiffSaveDefaults") {
+                        // Off while the comparison that an earlier control started runs.
+                        auto* defaults=qobject_cast<QPushButton*>(live->control);
+                        QVERIFY(defaults);
+                        QTRY_VERIFY2_WITH_TIMEOUT(defaults->isEnabled(),qPrintable(defaults->toolTip()),15000);
+                    }
                     audit.control(*live);
                     if(command=="linkedDiffInput") {
                         {std::ofstream manifest(linked_root/"inputs.json");manifest<<R"({"schema":"diffzilla.link-inputs","schema_version":1,"inputs":[{"id":"unit","map_object":"unit.obj","path":"unit.obj"}]})";}
