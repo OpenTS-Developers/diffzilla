@@ -4096,6 +4096,9 @@ TEST_CASE(a_jump_from_code_that_nothing_reaches_counts_against_a_short_match)
     unnamed(d::OriginalEnd::Proven, "Nothing jumps there", [](Ends&) {});
     unnamed(d::OriginalEnd::UnnamedBytes, "_k jumps there", [](Ends& e) { e.branch(0x1018, 0xe9, 0x100c); });
     unnamed(d::OriginalEnd::UnnamedBytes, "Code without a name jumps there", [](Ends& e) { e.put(0x1014, {0xeb, 0xf6}); });
+    // The bytes in sub ebx,-3 look like jmp 0x100c.
+    unnamed(d::OriginalEnd::Proven, "The bytes of its own instruction look like a jump", [](Ends& e) { e.put(0x100c, {0x83, 0xeb, 0xfd, 0xc3}); });
+    unnamed(d::OriginalEnd::UnnamedBytes, "It jumps to its own start", [](Ends& e) { e.put(0x100c, {0x74, 0xfe, 0xc3}); });
 }
 
 // Data can be between the code of functions, and pointers lead to it too.

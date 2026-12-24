@@ -225,8 +225,9 @@ private:
         return std::ranges::equal_range(transfers, target, {}, &Transfer::target);
     }
     // Whether something jumps to a place, or bytes that nothing explains look like it. Functions share code, so such a
-    // place can be in the middle of one.
-    bool jumped_to(std::uint32_t target) const
+    // place can be in the middle of one. `code` is what the place reads as, if it is code: whichever function it is in,
+    // no jump starts in the middle of an instruction of it.
+    bool jumped_to(std::uint32_t target, const FunctionProposal* code = nullptr) const
     {
         if (!to(reached_.jumps(), target).empty()) return true;
         if (std::ranges::any_of(to(far_jumps_, target), [&](const Transfer& jump) { return !no_transfer(jump.source); })) return true;
@@ -241,6 +242,7 @@ private:
             if ((op & 0xf0) != 0x70 && (op & 0xfc) != 0xe0 && op != 0xeb) continue;
             const auto source = static_cast<std::uint32_t>(low + at);
             if (source + 2 + std::int64_t{std::to_integer<std::int8_t>(bytes[at + 1])} != target) continue;
+            if (code && std::ranges::any_of(code->executable, [&](const DiscoverySpan& span) { return source > span.start.value && source < span.end; })) continue;
             const auto found = instruction_at(source);
             if (!found || found->start.value == source) return true;
         }
@@ -312,7 +314,7 @@ private:
             }
         for (auto at = std::ranges::lower_bound(pointed_, begin, {}, &std::pair<std::uint32_t, std::uint32_t>::first); at != pointed_.end() && at->first < std::min<std::uint64_t>(end, found.value_or(~0u)); ++at)
             if ((at->second < from || at->second >= begin) && (!in_code(at->second) || in_instruction(at->second))
-                && !jumped_to(at->first) && looks_like_a_function(at->first, end)) {
+                && looks_like_a_function(at->first, end) && !jumped_to(at->first, index_.discover(image_, Rva{at->first}, control_).get())) {
                 found = at->first;
                 break;
             }
