@@ -764,6 +764,28 @@ void SetupBanner::set_message(const QString& message)
 }
 QString SetupBanner::message() const { return message_->text(); }
 void SetupBanner::add_button(QPushButton* button) { buttons_->addWidget(button); }
+QSize SetupBanner::minimumSizeHint() const
+{
+    const auto margins = layout()->contentsMargins();
+    return {buttons_->minimumSize().width() + margins.left() + margins.right(), QFrame::minimumSizeHint().height()};
+}
+void SetupBanner::place_buttons()
+{
+    // A narrow banner has its buttons under the message, so that they neither squeeze it nor widen the window.
+    const auto below = 2 * buttons_->minimumSize().width() > contentsRect().width();
+    static_cast<QBoxLayout*>(layout())->setDirection(below ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    buttons_->setAlignment(below ? Qt::AlignLeft : Qt::Alignment{});
+}
+void SetupBanner::resizeEvent(QResizeEvent* event)
+{
+    QFrame::resizeEvent(event);
+    place_buttons();
+}
+bool SetupBanner::event(QEvent* event)
+{
+    if (event->type() == QEvent::LayoutRequest) place_buttons();
+    return QFrame::event(event);
+}
 void SetupBanner::set_error(bool error)
 {
     if (error_ == error) return;

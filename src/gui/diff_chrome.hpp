@@ -305,9 +305,13 @@ public:
     void add_button(QPushButton* button);
     // Something failed, rather than something still to be done.
     void set_error(bool error);
+    QSize minimumSizeHint() const override;
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    bool event(QEvent* event) override;
 private:
+    void place_buttons();
     QLabel* message_ = nullptr;
     QHBoxLayout* buttons_ = nullptr;
     bool error_ = false;

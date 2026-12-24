@@ -93,7 +93,6 @@ private:
         StatusChip* bytes_match_chip;
         StatusChip* storage_chip;
         StatusChip* stale_chip;
-        StatusChip* build_failed_chip;
         StatusChip* object_unchanged_chip;
         StatusChip* object_changed_chip;
         StatusChip* original_only_chip;

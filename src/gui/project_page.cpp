@@ -858,7 +858,9 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
     header_layout->addLayout(chips);
     const CountChip count_chips[] = {
         {nullptr, "rejected_inputs", "unreadable", "unreadable", ChipLevel::Error,
-         "These objects could not be read. The table lists them, and their symbols are missing from the totals."},
+         "These objects could not be read. The table lists them. The totals use the last scores of those that were compared before, and leave out the symbols of the others."},
+        {nullptr, "missing_inputs", "object missing", "objects missing", ChipLevel::Caution,
+         "These objects are missing from your objects folder, and the totals use their last scores. Build them to compare them again. If you deleted them, press Refresh to take them out."},
         {nullptr, "not_built", "not in any object", "not in any object", ChipLevel::Caution,
          "Mapped symbols that none of the objects read here defines. They are not counted in the totals. Choose Not in any object in the list above the table to list them."},
         {nullptr, "layout_findings", "gap or overlap in the mapping", "gaps and overlaps in the mapping", ChipLevel::Caution,
@@ -1089,6 +1091,7 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
     open_diff_->setToolTip("Opens this row's pair at Symbol.");
     connect(open_diff_, &QAction::triggered, this, [this] {
         const auto row = symbols_->currentIndex().data(Qt::UserRole).toJsonObject();
+        if (row.contains("writing_problem") && bridge_.open_unread) { bridge_.open_unread(row); return; }
         if (!current() || !bridge_.open_row) return;
         const auto selected = scores_->row(frame_,row);
         if (!selected) return;
@@ -1631,6 +1634,9 @@ void ProjectPage::focus_returned(bool watcher)
                 self->schedule();
             else
                 self->actions();
+            // The files can have changed again after they were checked.
+            if (self)
+                QTimer::singleShot(0, self, &ProjectPage::follow_missed_change);
         });
     actions();
 }
@@ -1685,6 +1691,7 @@ void ProjectPage::invalidate(const QString& reason, bool revoke_scope, bool reta
         review_dialog_->reject();
     capturing_ = false;
     if (!retain_work) {
+        repeat_open_object_first();
         scores_->stop(*this, input_epoch_, mark_project_stale && clear_normalization);
         runner_->cancel();
     }
@@ -1695,9 +1702,25 @@ void ProjectPage::invalidate(const QString& reason, bool revoke_scope, bool reta
     run_bar_->setRange(0, 0);
     actions();
 }
+void ProjectPage::follow_missed_change()
+{
+    if (!change_missed_ || !property("workspacePage").toBool() || (suspended_ && !may_read_open_object()) || pending_ ||
+        run_in_flight() || stamp_runner_->active())
+        return;
+    change_missed_ = false;
+    focus_returned(true);
+}
+void ProjectPage::repeat_open_object_first()
+{
+    // A run of the open object that is replaced before it ends is still due. Without this, the next run is one of
+    // the whole project, which waits while another application has focus.
+    open_object_first_ |= std::exchange(open_first_run_, false);
+}
 void ProjectPage::advance_inputs(bool retain_inputs, bool retain_normalization)
 {
     ++input_epoch_;
+    change_missed_ = false;
+    repeat_open_object_first();
     writer_timer_->stop();
     writer_stamps_.clear();
     writer_frame_.reset();
@@ -1908,22 +1931,42 @@ void ProjectPage::refresh_everything()
     if (!output_reads().read_despite_outside_compile())
         refresh(false, true, true);
 }
+void ProjectPage::set_build_failed(bool failed)
+{
+    build_failed_ = failed;
+    lost_in_build_.clear();
+    if (!failed || !frame_ || !frame_->options.rebuilt_root)
+        return;
+    for (const auto& value : frame_->document["inputs"].toArray()) {
+        const auto input = value.toObject();
+        const auto path = input["path"].toString();
+        std::error_code error;
+        if (!input["missing"].toBool() && !std::filesystem::exists(*frame_->options.rebuilt_root / native_path(path), error))
+            lost_in_build_.insert(path);
+    }
+}
 std::set<std::string, std::less<>> ProjectPage::expected_objects(const QString& scope, bool by_hand) const
 {
     std::set<std::string, std::less<>> paths;
-    const auto open = open_object_ ? open_object_() : focused_path_;
+    const auto open = open_object_ ? open_object_() : OpenObject{focused_path_, true};
+    const auto accept_missing = [&](const QJsonObject& input) {
+        const auto path = input["path"].toString();
+        return input["missing"].toBool() && !(build_failed_ && lost_in_build_.contains(path)) && !(open.diff && path == open.path);
+    };
     if (frame_ && frame_->selection_scope == scope && frame_->capture.epoch == session_.revision_epoch())
         for (const auto& value : frame_->document["inputs"].toArray())
-            // A refresh by hand accepts the folder as it is now, except for the open object.
-            if (const auto path = value.toObject()["path"].toString(); !by_hand || build_failed_ || path == open)
-                paths.insert(utf8(path));
-    if (!focused_path_.isEmpty() && scores_->retained_focused_frame(focused_path_, focused_member_))
+            // A refresh by hand accepts the folder as it is now, except for the open object and after a failed build.
+            if (const auto input = value.toObject(); !by_hand ||
+                ((build_failed_ || input["path"].toString() == open.path) && !accept_missing(input)))
+                paths.insert(utf8(input["path"].toString()));
+    if (!by_hand && !focused_path_.isEmpty() && scores_->retained_focused_frame(focused_path_, focused_member_))
         paths.insert(utf8(focused_path_));
     return paths;
 }
 void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand)
 {
     const bool restricted = affected_only_ && input_mode_->currentIndex() == 0 && !full_refresh_pending_;
+    repeat_open_object_first();
     // After a rebuild of the open object, its comparison comes first. The whole project follows when it is shown.
     const bool open_first = open_object_first_ && !affected_only_ && !by_hand &&
         input_mode_->currentIndex() == 0 && !focused_path_.isEmpty();
@@ -1951,7 +1994,8 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
     }
     output_reads().check_outside_compile();
     problem_.clear();
-    check_objects_folder(by_hand);
+    // A build can delete the folder, or bring it back.
+    check_objects_folder(by_hand || reread_inputs);
     if (!objects_folder_problem().isEmpty() && run_in_flight()) {
         pending_ = false;
         debounce_->stop();
@@ -2006,6 +2050,13 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
             if (!self || request != self->request_)
                 return;
             self->capturing_ = false;
+            if (input_epoch != self->input_epoch_) {
+                // The objects changed after this comparison was asked for. It would use what was read before that.
+                self->repeat_open_object_first();
+                self->schedule();
+                self->actions();
+                return;
+            }
             // Nothing new starts while another application has focus, or while the workspace asks the page to wait,
             // except the open object's own comparison. This waits for it to come back.
             // refresh() already chose a run of the open object alone, so only whether the page may continue matters.
@@ -2419,7 +2470,8 @@ void ProjectPage::watch_inputs(const std::vector<std::filesystem::path>& directo
 {
     inputs_changed_ = false;
     other_outputs_changed_ = false;
-    if (directories.empty() || directories == watched_directories_)
+    // A watch with a problem is stopped, for example after its folder was deleted.
+    if (directories.empty() || (directories == watched_directories_ && input_watch_ && input_watch_->problem().isEmpty()))
         return;
     watched_directories_ = directories;
     input_watch_ = std::make_unique<SourceChangeWatcher>(directories, [this](std::vector<std::filesystem::path> paths, bool rescan) {
@@ -2460,14 +2512,13 @@ void ProjectPage::watch_inputs(const std::vector<std::filesystem::path>& directo
             std::ranges::any_of(paths, open_object))
             open_object_first_ = true;
         other_outputs_changed_ = true;
+        change_missed_ = true;
         if (!inputs_changed_ || !writer_stamps_.empty()) {
             inputs_changed_ = true;
             actions();
-            // While another application has focus, the open object is compared first; the project waits.
-            if (property("workspacePage").toBool() && (!suspended_ || may_read_open_object()) && !pending_ &&
-                !run_in_flight() && !stamp_runner_->active())
-                focus_returned(true);
         }
+        // While another application has focus, the open object is compared first; the project waits.
+        follow_missed_change();
     }, this);
     connect(input_watch_.get(), &SourceChangeWatcher::problemChanged, this, [this] { update_chrome(); });
 }
@@ -2693,7 +2744,7 @@ void ProjectPage::actions()
     candidate_->setEnabled(ready && selected &&
                            coordinate(selected->data(Qt::UserRole).toJsonObject()["rva"]).has_value());
     if(property("workspacePage").toBool())candidate_->setToolTip(candidate_->isEnabled()?QString("Show the selected similar code in the mapper."):QString("Choose a Similar code row with an address in the original."));
-    open_diff_->setEnabled(ready && !row.contains("writing_problem") && tabs_->currentIndex() == 0 &&
+    open_diff_->setEnabled((ready || row.contains("writing_problem")) && tabs_->currentIndex() == 0 &&
         ((row["base_symbol_index"].isDouble() && row["input"].isString()) || row["state"] == "not-built"));
     const auto native_name = editable_name(row);
     picker_->setEnabled(editable() && native_name && row["base_symbol_index"].isDouble() &&
@@ -2764,7 +2815,8 @@ void ProjectPage::update_chrome()
     const auto network_paths = blocked_network_paths(info.diff_configuration, info.root);
     const bool network_blocked = !network_paths.isEmpty();
     if (network_blocked) message = "Network path from the settings file.\n" + network_paths.front();
-    if (!network_blocked && input_watch_ && !input_watch_->problem().isEmpty()) {
+    const bool watch_failed = !missing_folder && input_watch_ && !input_watch_->problem().isEmpty();
+    if (!network_blocked && watch_failed) {
         if (!message.isEmpty()) message += '\n';
         message += input_watch_->problem();
     }
@@ -2772,8 +2824,7 @@ void ProjectPage::update_chrome()
     banner_settings_->setVisible(network_blocked || needs_objects_folder);
     banner_->set_message(message);
     banner_->setVisible(!message.isEmpty());
-    const bool object_notice = network_blocked || missing_folder || !problem_.isEmpty() ||
-        (input_watch_ && !input_watch_->problem().isEmpty());
+    const bool object_notice = network_blocked || missing_folder || !problem_.isEmpty() || watch_failed;
     if (std::exchange(object_notice_, object_notice) != object_notice)
         emit objectNoticeChanged();
     banner_inputs_->setVisible(!stale_view && !needs_objects_folder);
@@ -2841,6 +2892,16 @@ void ProjectPage::update_chrome()
             }
             if (rejected.size() > 5)
                 lines.push_back(QString("And %1 more.").arg(rejected.size() - 5));
+            chip->setToolTip(lines.join("<br>"));
+        }
+        if (count && QLatin1String(key) == QLatin1String("missing_inputs")) {
+            QStringList paths;
+            for (const auto& value : frame_->document["writing_inputs"].toArray())
+                if (value.toObject()["missing"].toBool()) paths.push_back(value.toObject()["path"].toString().toHtmlEscaped());
+            QStringList lines{QString(tip)};
+            lines += paths.mid(0, 5);
+            if (paths.size() > 5)
+                lines.push_back(QString("And %1 more.").arg(paths.size() - 5));
             chip->setToolTip(lines.join("<br>"));
         }
         if (count && QLatin1String(key) == QLatin1String("skipped_library_files")) {

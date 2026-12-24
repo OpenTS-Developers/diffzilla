@@ -36,6 +36,7 @@ NOT_NATIVE = {
     "captured_input": "the image window adds it to a row from its own capture",
     "comparison_settings": "the image window adds the settings it compared with",
     "first_bytes": "the image window adds a preview of the bytes",
+    "missing_inputs": "the scores service counts the missing objects whose last scores a frame has",
     "original_image": "the image window adds the path of the image it opened",
     "source_context": "the image window adds where a row came from",
 }

@@ -193,7 +193,6 @@ inline constexpr WorkspaceAction workspace_actions[] = {
      workspaceTree_sources},
     {"diff", "status", "diffBuildStatus", "diffBuildStatus", "Symbol/control", WorkspacePlace::Symbol, false},
     {"diff", "status", "diffChipBuild", "diffChipBuild", "Symbol/control", WorkspacePlace::Symbol, false},
-    {"diff", "status", "diffChipBuildFailed", "diffChipBuildFailed", "Symbol/control", WorkspacePlace::Symbol, false},
     {"diff", "status", "diffChipBytesMatch", "diffChipBytesMatch", "Symbol/control", WorkspacePlace::Symbol, false},
     {"diff", "status", "diffChipCriteria", "diffChipCriteria", "Symbol/control", WorkspacePlace::Symbol, false},
     {"diff", "status", "diffChipMasks", "diffChipMasks", "Symbol/control", WorkspacePlace::Symbol, false},

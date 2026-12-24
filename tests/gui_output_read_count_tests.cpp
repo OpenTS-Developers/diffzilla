@@ -477,7 +477,9 @@ private slots:
         for (int n = 0; n < rows->model()->rowCount(); ++n) {
             const auto index = rows->model()->index(n, 0);
             const auto facts = index.data(Qt::UserRole).toJsonObject();
-            if (!facts["base_symbol_index"].isDouble() || facts["missing"].toBool()) continue;
+            if (!facts["base_symbol_index"].isDouble()) continue;
+            // A definition that another object has now is not listed again for the missing object.
+            QVERIFY2(!facts["missing"].toBool(), qPrintable(facts["name"].toString()));
             rows->setCurrentIndex(index);
             project.findChild<QAction*>("imageDiffOpenInDiff")->trigger();
             QTRY_VERIFY2_WITH_TIMEOUT(symbol.background_idle(), qPrintable(testing::compare::WorkerProbe::state(*mapper.comparison_workspace()->symbol_page()) + symbol.status()->text()), 15000);

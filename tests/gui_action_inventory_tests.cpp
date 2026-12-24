@@ -529,7 +529,7 @@ class ActionInventoryTests final : public QObject
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto baseline = parse(QString::fromUtf8(file.readAll()));
         // The three Review entries merge into one on each of the three surfaces.
-        QCOMPARE(baseline.size(), 591);
+        QCOMPARE(baseline.size(), 590);
         Inventory combined;
         for (const auto part : {AuditPart::Symbol, AuditPart::SymbolControls, AuditPart::Project,
                                 AuditPart::Linked, AuditPart::LinkedControls, AuditPart::Other})
@@ -2975,7 +2975,7 @@ class ActionInventoryTests final : public QObject
                 QCOMPARE(run.process->exitStatus(),QProcess::NormalExit);
                 QVERIFY2(run.process->exitCode()==0,output.constData());
                 QFile facts(run.file);
-                QVERIFY2(facts.open(QIODevice::ReadOnly), output.constData());
+                QVERIFY2(facts.open(QIODevice::ReadOnly), (run.suite.toUtf8() + " wrote no facts\n" + output).constData());
                 for (const auto &line : QString::fromUtf8(facts.readAll()).split('\n'))
                 {
                     const auto fields = line.split('\t');

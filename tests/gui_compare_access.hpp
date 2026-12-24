@@ -262,6 +262,13 @@ struct WorkerProbe {
         return !w.capturing_&&!w.draining_&&!w.delivering_&&!w.drive_queued_
             &&!w.debounce_->isActive()&&idle(w.runner_)&&idle(w.stamp_runner_);
     }
+    static QString state(const gui::ProjectPage& w) {
+        const auto slot = [](const auto& run) { return !run ? QString("-") : QString("%1/%2%3").arg(run->request).arg(run->input_epoch).arg(run->finished ? "f" : ""); };
+        return QString("request=%1 epoch=%2 capturing=%3 pending=%4 debounce=%5 changed=%6 first=%7%8 suspended=%9 drive=%10 runner=%11 stamps=%12 writers=%13 current=%14 background=%15 active=%16 status=%17")
+            .arg(w.request_).arg(w.input_epoch_).arg(w.capturing_).arg(w.pending_).arg(w.debounce_->isActive()).arg(w.inputs_changed_)
+            .arg(w.open_object_first_).arg(w.open_first_run_).arg(w.suspended_).arg(w.drive_queued_).arg(!idle(w.runner_)).arg(!idle(w.stamp_runner_))
+            .arg(w.writer_stamps_.size()).arg(slot(w.runs_->current), slot(w.runs_->background), slot(w.runs_->active), w.status_->text());
+    }
     static bool store_idle(const gui::ProjectPage& page) { return idle(page.scores_->store_runner_); }
     static const diff::ImageInputSnapshot& focused_inventory(const gui::ProjectScores& scores)
     {

@@ -111,6 +111,12 @@ class DiffWorkspace final : public QMainWindow
     void update_object_frame();
     void follow_library_member(const ImageDiffFrame& frame);
     bool show_open_diff(const QJsonObject& facts);
+    // While the open function's object is missing, the Symbol page offers the object that has the function now.
+    void offer_function_elsewhere(bool missing);
+    // Opens a row of a table. A row of a missing or unreadable object opens only the diff that is on the page
+    // already; for any other a notice says why it cannot be opened.
+    bool open_facts(std::shared_ptr<const ImageDiffFrame> frame, const QJsonObject& facts);
+    QString unread_row_text_;
     void update_selection();
     std::shared_ptr<const ImageDiffFrame> display_frame(const QString&, const QString&) const;
     std::shared_ptr<const ImageDiffFrame> current_object_frame() const;

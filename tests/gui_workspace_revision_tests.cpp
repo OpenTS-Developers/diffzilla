@@ -3818,6 +3818,13 @@ class GuiWorkspaceRevisionTests final : public QObject
         QCOMPARE(f.window->findChild<QLabel *>("workspaceObjectScore")->text(),
                  score + QString(" \u00B7 out of date"));
         QVERIFY(f.window->findChild<QLabel *>("workspaceObjectGone")->isHidden());
+        // A refresh that finds it still missing accepts that it is gone.
+        f.refresh();
+        QVERIFY(!f.tree().find("one/item.obj").isValid());
+        const auto *gone = f.window->findChild<QLabel *>("workspaceObjectGone");
+        QVERIFY(gone->isVisible());
+        QCOMPARE(gone->text(), QString("one/item.obj is gone. Choose another object."));
+        QCOMPARE(f.window->size(), DiffWorkspace::Project);
     }
     void selected_input_missing_is_not_counted()
     {

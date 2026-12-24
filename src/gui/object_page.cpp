@@ -112,7 +112,7 @@ QStringList row_notes(const QJsonObject &row, std::uint32_t image_base)
         notes << state_label(state);
     if (const auto summary = row["difference_summary"].toString(); !summary.isEmpty() && state != "matched")
         notes << summary;
-    if (!row["name_proposals"].toArray().isEmpty())
+    if (!row["name_proposals"].toArray().isEmpty() && !row.contains("writing_problem"))
         notes << "Apply name in the mapping";
     return notes;
 }
@@ -346,7 +346,9 @@ ObjectPage::ObjectPage(QMainWindow &host) : QWidget(&host), chrome_(std::make_un
     {
         const auto row = current();
         const bool selected = !row.isEmpty();
-        const bool can_edit = selected && edit_problem_.isEmpty();
+        // A row of an object that is missing, unreadable or being written shows its last comparison and changes nothing.
+        const auto problem = !edit_problem_.isEmpty() ? edit_problem_ : row["writing_problem"].toString();
+        const bool can_edit = selected && problem.isEmpty();
         apply->setEnabled(can_edit && !row["name_proposals"].toArray().isEmpty());
         pair->setEnabled(can_edit);
         replicated->setEnabled(can_edit);
@@ -378,9 +380,9 @@ ObjectPage::ObjectPage(QMainWindow &host) : QWidget(&host), chrome_(std::make_un
         const auto why = QString("This symbol has no allocation ownership disagreement to review.");
         ownership->setToolTip(disagreement ? QString{} : why);
         partial->setToolTip(disagreement ? QString{} : why);
-        if (selected && !edit_problem_.isEmpty())
+        if (selected && !problem.isEmpty())
             for (auto* action : {apply, pair, own, add, replicated, ownership, partial})
-                action->setToolTip(edit_problem_);
+                action->setToolTip(problem);
     };
     update_actions_ = enabled;
     connect(rows_->selectionModel(), &QItemSelectionModel::currentChanged, this, enabled);
@@ -408,12 +410,12 @@ void ObjectPage::update_current_row()
         : "The result is provisional. For example, confirming the symbol's size can change its score. See Notes for this row.");
     const auto summary = rows_->currentIndex().siblingAtColumn(5).data().toString().toHtmlEscaped();
     notes_->setText(summary +
-                    (facts["state"] == "unpaired"
+                    (facts["state"] == "unpaired" && !facts.contains("writing_problem")
                          ? (facts["own"].toBool()
                                 ? QString(" \u00B7 <a href='own'>%1</a>").arg(clear_own_text())
                                 : QString(" \u00B7 <a href='own'>%1</a>").arg(mark_own_text()))
                          : QString{}) +
-                    (facts["name_proposals"].toArray().isEmpty()
+                    (facts["name_proposals"].toArray().isEmpty() || facts.contains("writing_problem")
                          ? QString{}
                          : QString(" \u00B7 <a href='apply'>Apply name in the mapping</a>")));
     status_->setText(built_ + (facts.isEmpty() ? QString{}

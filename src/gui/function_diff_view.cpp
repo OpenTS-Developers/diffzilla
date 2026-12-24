@@ -242,8 +242,6 @@ void FunctionDiffView::build_header()
                               "writable, uninitialized) or by grouped section such as .CRT$XCU. Details shows both.");
     // Its tooltip says why; update_chrome sets it.
     header_.stale_chip = new StatusChip("stale", "diffChipStale", header);
-    header_.build_failed_chip = new StatusChip("build failed", "diffChipBuildFailed", header, ChipLevel::Error);
-    header_.build_failed_chip->setToolTip("The last build failed, so this comparison still uses the object from before it. The Build panel has the output (Build > Build panel…).");
     header_.object_unchanged_chip = new StatusChip("object unchanged", "diffChipObjectUnchanged", header, ChipLevel::Caution);
     header_.object_changed_chip = new StatusChip("object changed", "diffChipObjectChanged", header, ChipLevel::Caution);
     header_.object_changed_chip->setToolTip("Your object changed on disk. Nothing has been read: press F5 to compare it.");
@@ -259,7 +257,7 @@ void FunctionDiffView::build_header()
     // What needs action, and every reason the score may change, on a row of their own under the names.
     // A row with nothing shown takes no room, and a pill that appears moves no button.
     auto* pill_row = new QHBoxLayout; pill_row->setSpacing(ui::spacing_row); pill_row->setContentsMargins(ui::header_text_margins);
-    for (auto* chip : std::initializer_list<QWidget*>{header_.may_change, header_.bytes_match_chip, header_.original_only_chip, header_.rebuilt_only_chip, header_.build_failed_chip, header_.object_changed_chip,
+    for (auto* chip : std::initializer_list<QWidget*>{header_.may_change, header_.bytes_match_chip, header_.original_only_chip, header_.rebuilt_only_chip, header_.object_changed_chip,
                                                        header_.stale_chip, header_.object_unchanged_chip, header_.replicated_chip, header_.storage_chip})
         pill_row->addWidget(chip);
     pill_row->addStretch();
@@ -1017,7 +1015,6 @@ void FunctionDiffView::present(const FunctionDiffFrame& frame,const FunctionDiff
     header_.may_change->set_reasons(reasons);
     header_.bytes_match_chip->setToolTip(bytes_match_tip_with(frame.size_missing, frame.image ? frame.image->image_base() : 0));
     header_.bytes_match_chip->setVisible(scored && !frame.extent_settled_by_layout && scored->bytes_match_size_unknown);
-    header_.build_failed_chip->setVisible(state.build_failed && !state.build_active);
     header_.object_unchanged_chip->setVisible(active && state.object_unchanged && !state.build_active);
     header_.storage_chip->setVisible(scored && !scored->placement_matches);
     // Scores still on screen after what they describe changed.

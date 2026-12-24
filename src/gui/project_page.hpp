@@ -53,6 +53,8 @@ enum class ChipLevel;
 struct ImageReviewBridge {
     std::function<void(Rva, QString, StableId, SymbolBinding, ImageReviewScope*)> discover;
     std::function<void(std::shared_ptr<const ProjectScoreRow>)> open_row;
+    // A row that shows the last scores of a missing or unreadable object.
+    std::function<void(const QJsonObject&)> open_unread;
 };
 class ProjectPage;
 class ProjectPage final : public QWidget
@@ -70,10 +72,13 @@ class ProjectPage final : public QWidget
     bool affected_only() const { return affected_only_; }
     bool project_scores_out_of_date() const { return project_scores_out_of_date_; }
     void set_focused_object(QString path = {}, QString member = {});
-    // The path of the object the workspace has open, on any page. Its last comparison stays when the object is missing.
-    void set_open_object(std::function<QString()> path) { open_object_ = std::move(path); }
-    // After a failed build, missing objects are the build's fault, so a refresh by hand does not drop them either.
-    void set_build_failed(bool failed) { build_failed_ = failed; }
+    // The object the workspace has open, on any page. Its last comparison stays when the object is missing: through
+    // any refresh while a diff of it is open, and otherwise until a refresh by hand finds it still missing.
+    struct OpenObject { QString path; bool diff = false; };
+    void set_open_object(std::function<OpenObject()> open) { open_object_ = std::move(open); }
+    // After a failed build, a refresh by hand does not drop the objects that build deleted. It drops one that was
+    // missing before the build, or that was deleted after it.
+    void set_build_failed(bool failed);
     void refresh_everything();
     bool run_in_flight() const;
     bool comparison_queued_or_running() const;
@@ -161,11 +166,16 @@ class ProjectPage final : public QWidget
     bool project_scores_out_of_date_ = false, focus_inventory_dirty_ = false;
     // In the default mode, a rebuild of the open object compares that object first and then the whole project.
     bool open_object_first_ = false, open_first_run_ = false;
+    void repeat_open_object_first();
+    // A file changed during a comparison or a check, which may have read it before the change.
+    bool change_missed_ = false;
+    void follow_missed_change();
     std::optional<diff::ImageObjectStamp> focused_stamp_;
     std::filesystem::path focused_file_;
     QString focused_path_, focused_member_;
-    std::function<QString()> open_object_;
+    std::function<OpenObject()> open_object_;
     bool build_failed_ = false;
+    QSet<QString> lost_in_build_;
     std::set<std::string, std::less<>> expected_objects(const QString& scope, bool by_hand) const;
     void advance_inputs(bool retain_inputs = false, bool retain_normalization = false);
     void stop_runs();

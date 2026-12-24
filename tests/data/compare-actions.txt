@@ -98,7 +98,6 @@ diff	control	rows	diffSymbols			1	1
 diff	control	rows	diffUnits			1	1
 diff	control	status	diffBuildStatus			1	1
 diff	control	status	diffChipBuild			1	1
-diff	control	status	diffChipBuildFailed			1	0
 diff	control	status	diffChipBytesMatch			1	1
 diff	control	status	diffChipCriteria			1	1
 diff	control	status	diffChipMasks			1	1

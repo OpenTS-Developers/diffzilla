@@ -165,6 +165,8 @@ inline constexpr int build_panel_min_height = 348;
 inline constexpr int name_min_characters = 10;
 // A symbol name in a menu label is cut in the middle beyond this many characters.
 inline constexpr int menu_name_characters = 48;
+// A build error on a banner is cut beyond this many characters. The banner's tooltip and the build output have it all.
+inline constexpr int banner_error_characters = 180;
 // A name column fits its widest name up to this many average characters. A longer name is cut at the end, and
 // the column can be dragged wider.
 inline constexpr int name_column_max_characters = 60;

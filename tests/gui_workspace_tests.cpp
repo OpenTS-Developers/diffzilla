@@ -640,17 +640,16 @@ class GuiWorkspaceTests final : public QObject
         QVERIFY(open_error->isHidden());
         QVERIFY2(!banner->message().contains("C2065") && banner->message().contains("\nBuild cancelled."),
                  qPrintable(banner->message()));
-        // A failed build of another unit is not this object's, even with the same object path: no build failed chip,
-        // banner or greyed score, and the panel opens.
-        auto* chip = window.findChild<QWidget*>("diffChipBuildFailed");
+        // A failed build of another unit is not this object's, even with the same object path: no banner
+        // or greyed score, and the panel opens.
         auto* score = window.findChild<QLabel*>("diffScore");
-        QVERIFY(chip && score);
+        QVERIFY(score);
         const auto muted = [&] { return score->property("diffzillaTextTone").toInt() == static_cast<int>(ui::TextTone::Muted); };
         const auto failure_shown = [&] {
-            return chip->isVisible() && open_error->isVisible() && banner->message().contains("C2065") && muted();
+            return open_error->isVisible() && banner->message().contains("C2065") && muted();
         };
         const auto failure_hidden = [&] {
-            return !chip->isVisible() && open_error->isHidden() && copy_log->isHidden() &&
+            return open_error->isHidden() && copy_log->isHidden() &&
                    (!banner->isVisible() || !banner->message().contains("The build failed"));
         };
         const auto fail_for = [&](std::optional<std::string> unit) {
@@ -682,7 +681,7 @@ class GuiWorkspaceTests final : public QObject
         fail_for(std::nullopt);
         QTRY_VERIFY_WITH_TIMEOUT(failure_shown(), 5000);
         QVERIFY(open_symbol("PeerFunction", "two/item.obj"));
-        QTRY_VERIFY_WITH_TIMEOUT(!panel->open_unit() && chip->isVisible() && open_error->isVisible() &&
+        QTRY_VERIFY_WITH_TIMEOUT(!panel->open_unit() && open_error->isVisible() &&
                                      banner->message().contains("C2065"), 15000);
         QVERIFY(open_symbol("Entry", "one/item.obj"));
         QTRY_VERIFY_WITH_TIMEOUT(panel->open_unit() == std::optional<std::string>("unit") && failure_shown(), 15000);
@@ -5557,11 +5556,13 @@ class GuiWorkspaceTests final : public QObject
                 return {};
             };
             // The last state: Entry has the original's code again.
-            QTRY_VERIFY_WITH_TIMEOUT(focused_entry()["strict_percent"].toDouble() == 100.0 &&
+            QTRY_VERIFY2_WITH_TIMEOUT(focused_entry()["strict_percent"].toDouble() == 100.0 &&
                                          testing::compare::WorkerProbe::project_row(*page) &&
                                          testing::compare::WorkerProbe::project_row(*page)->frame ==
                                              scores->focused_frame("one/item.obj", member) &&
-                                         testing::compare::WorkerProbe::idle(*page), 15000);
+                                         testing::compare::WorkerProbe::idle(*page),
+                                      qPrintable(testing::compare::WorkerProbe::state(*f.window->project_page()) + " | " +
+                                                 testing::compare::WorkerProbe::state(*page)), 15000);
             const auto settled_ms = settle.elapsed();
             QTest::qWait(500);
             // Nothing more runs once the last state is shown.

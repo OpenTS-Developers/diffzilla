@@ -2503,10 +2503,10 @@ private slots:
         auto* header=window->findChild<QWidget*>("diffHeader");QVERIFY(header);
         // One indicator gathers the reasons a score may change; the chips it replaces are gone.
         QVERIFY(header->findChild<QLabel*>("diffMayChange",Qt::FindDirectChildrenOnly));
-        for(const char* gone:{"diffChipExtent","diffChipFiller","diffChipNumbered","diffChipIncomplete"})
+        for(const char* gone:{"diffChipBuildFailed","diffChipExtent","diffChipFiller","diffChipNumbered","diffChipIncomplete"})
             QVERIFY2(!window->findChild<QWidget*>(gone),gone);
         // What needs action stays a pill of its own in the header, never folded away.
-        for(const char* pill:{"diffChipBuildFailed","diffChipObjectChanged","diffChipObjectUnchanged","diffChipStale","diffChipStorage",
+        for(const char* pill:{"diffChipObjectChanged","diffChipObjectUnchanged","diffChipStale","diffChipStorage",
                               "diffChipReplicated","diffChipOriginalOnly","diffChipRebuiltOnly"})
             QVERIFY2(header->findChild<QLabel*>(pill,Qt::FindDirectChildrenOnly),pill);
         QCOMPARE(header->findChild<QLabel*>("diffChipStale")->text(),QString("stale"));

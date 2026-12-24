@@ -90,6 +90,15 @@ public:
     // edit broke the row's pair, or made it again.
     void refresh_open_row();
     bool has_comparison() const { return result_ != nullptr; }
+    // The banner reports the last build, which failed and concerns the object on the page.
+    bool reports_build_failure() const { return build_failure_here() && !build_active_; }
+    // "missing" or "unreadable" while the object of the diff on the page is, or empty.
+    QString object_problem_label() const;
+    // While the objects folder is gone, no comparison runs that could say that the open object is missing.
+    void set_objects_folder_problem(const QString& problem);
+    // The object that has the function of the diff on the page, when the page's own object is missing. `open` opens
+    // it there. Without a path the banner offers nothing.
+    void set_function_elsewhere(const QString& path, std::function<void()> open = {});
     void set_application_active(bool);
     void clear_workspace_selection();
     void configure_workspace(bool previous_scores = false);
@@ -103,6 +112,8 @@ public:
     bool names_pending() const;
 signals:
     void projectRowPresented(QJsonObject facts, QString problem);
+    // The banner began or stopped reporting a failed build.
+    void buildReportChanged();
     // Rows of a comparison, or the reason there are none, are on the page.
     void comparisonShown();
     // The name fixes for the shown comparison are known, or could not be worked out.
@@ -430,7 +441,13 @@ private:
     bool base_rebuilt_ = false, build_failed_ = false, build_finished_ = false, object_unchanged_ = false;
     // Why the object of the open row cannot be compared now. The rows on the page are an earlier comparison then.
     QString object_problem_;
-    bool object_missing_ = false;
+    bool object_missing_ = false, build_reported_ = false;
+    QString folder_problem_, elsewhere_path_;
+    std::function<void()> open_elsewhere_;
+    QPushButton* banner_elsewhere_ = nullptr;
+    // The mapping no longer has the open row's original symbol, or its object is gone and another one has it.
+    QString object_note() const;
+    void show_object_problem(const QString& problem, bool missing);
     QListWidget* symbols_ = nullptr;
     QTabBar* sidebar_tabs_ = nullptr;
     QListWidget* units_list_ = nullptr;

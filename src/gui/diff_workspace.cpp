@@ -610,6 +610,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     split->setStretchFactor(1, 1);
     ImageReviewBridge bridge = *review_bridge_;
     bridge.open_row = [this](auto row) { open_row(std::move(row)); };
+    bridge.open_unread = [this](const QJsonObject& facts) { open_facts(frame(), facts); };
     project_container_ = new QWidget(pages_);
     auto *project_layout = new QVBoxLayout(project_container_);
     project_layout->setContentsMargins(ui::flush_margins);
@@ -630,7 +631,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     summary_->open_symbol = [this](const QJsonObject &facts)
     {
         if (!facts.isEmpty())
-            open_row(context_->project_scores()->row(frame(), facts));
+            open_facts(frame(), facts);
     };
     connect(query, &QLineEdit::textChanged, this, &DiffWorkspace::queue_summary);
     connect(hide, &QCheckBox::toggled, this, &DiffWorkspace::queue_summary);
@@ -737,11 +738,13 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                     else if (n == 1 && row["rva"].isDouble())
                         navigate_(Rva{static_cast<std::uint32_t>(row["rva"].toInteger())});
                     else
-                        open_row(context_->project_scores()->row(this->frame(), row));
+                        open_facts(this->frame(), row);
                 });
     }
     project_ = new ProjectPage(context_, navigate_, *this, bridge, 512ull * 1024 * 1024);
-    project_->set_open_object([this] { return object_path_; });
+    project_->set_open_object([this] {
+        return ProjectPage::OpenObject{object_path_, symbol_ && symbol_->has_comparison() && selected_["input"].toString() == object_path_};
+    });
     project_tables_->addWidget(project_);
     pages_->addWidget(project_container_);
     auto *project_commands = new QHBoxLayout;
@@ -926,7 +929,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     pages_->addWidget(object_);
     object_->open = [this](auto facts) {
         if (!show_open_diff(facts))
-            open_row(context_->project_scores()->row(current_object_frame(), facts));
+            open_facts(current_object_frame(), facts);
     };
     object_->apply_name = [this](auto facts) { run_row_action("diffApplyNames", std::move(facts)); };
     object_->refresh = [this] { project_->findChild<QAction *>("imageDiffRefreshAction")->trigger(); };
@@ -1272,6 +1275,9 @@ void DiffWorkspace::install_project_notices()
     project_banner_ = project_->findChild<QWidget *>("imageDiffBanner");
     project_notices_->layout()->addWidget(project_banner_);
     connect(project_, &ProjectPage::objectNoticeChanged, this, &DiffWorkspace::update_project_notices);
+    connect(project_, &ProjectPage::objectsFolderProblemChanged, this, [this] {
+        symbol_->set_objects_folder_problem(project_->objects_folder_problem());
+    });
     connect(&context_->session(), &Session::infoChanged, this, &DiffWorkspace::update_decision_warnings);
     project_progress_ = project_->findChild<QWidget *>("imageDiffRunPanel");
     project_progress_->layout()->setContentsMargins(ui::flush_margins);
@@ -1512,6 +1518,9 @@ void DiffWorkspace::set_size(Size size)
     }
     if (size == Symbol)
         update_selection();
+    update_build_notice();
+    // Which chips the page shows itself depends on the page.
+    queue_pills();
     if (size != old_size)
         update_tree_action();
     update_object_review_actions();
@@ -1536,6 +1545,9 @@ bool DiffWorkspace::open_row(std::shared_ptr<const ProjectScoreRow> row)
         return false;
     open_object(row->facts["input"].toString(), row->facts["member_identity"].toString());
     const auto object = model_->find(object_path_, object_member_);
+    if (!unread_row_text_.isEmpty() && row_notice_->text() == unread_row_text_)
+        row_notice_->hide();
+    unread_row_text_.clear();
     if (row->facts.contains("writing_problem") ||
         (project_->affected_only() && object.data(ObjectTreeModel::OutOfDateRole).toBool()))
         return false;
@@ -1751,6 +1763,43 @@ void DiffWorkspace::follow_library_member(const ImageDiffFrame& frame)
     if (size_ == Object || (size_ == Symbol && !selected_.isEmpty()))
         project_->set_focused_object(object_path_, object_member_);
 }
+bool DiffWorkspace::open_facts(std::shared_ptr<const ImageDiffFrame> frame, const QJsonObject& facts)
+{
+    const auto problem = facts["writing_problem"].toString();
+    if (problem.isEmpty())
+        return open_row(context_->project_scores()->row(std::move(frame), facts));
+    if (show_open_diff(facts))
+        return true;
+    open_object(facts["input"].toString(), facts["member_identity"].toString());
+    unread_row_text_ = QString("The diff of %1 cannot be opened. %2")
+        .arg(printable_symbol_name(readable_symbol_name(facts["original_name"].toString(facts["name"].toString()))), problem);
+    row_notice_->setText(unread_row_text_);
+    row_notice_->show();
+    return false;
+}
+void DiffWorkspace::offer_function_elsewhere(bool missing)
+{
+    const auto find = [this](const ImageDiffFrame& frame) {
+        const auto id = selected_["symbol_id"].toString();
+        if (!id.isEmpty())
+            for (qsizetype n = 0; n < frame.symbols.native_count(); ++n)
+                if (frame.symbols.value(n, QLatin1StringView("symbol_id")).toString() == id)
+                    if (const auto row = frame.symbols.at(n).toObject(); row["base_symbol_index"].isDouble() &&
+                        row["input"].toString() != selected_["input"].toString())
+                        return row;
+        return QJsonObject{};
+    };
+    // After a failed build the missing object can still come back with the function.
+    const auto current = frame();
+    const auto row = missing && failed_build_message_.isEmpty() && current ? find(*current) : QJsonObject{};
+    if (row.isEmpty())
+        return symbol_->set_function_elsewhere({});
+    symbol_->set_function_elsewhere(row["input_display"].toString(row["input"].toString()), [this, find] {
+        if (const auto now = frame())
+            if (const auto facts = find(*now); !facts.isEmpty())
+                open_row(context_->project_scores()->row(now, facts));
+    });
+}
 std::shared_ptr<const ImageDiffFrame> DiffWorkspace::frame() const
 {
     const auto basis = project_->published_frame();
@@ -1932,7 +1981,9 @@ void DiffWorkspace::update_review_notice()
 void DiffWorkspace::update_build_notice()
 {
     const bool building = output_reads().gui_building();
-    build_notice_->setVisible(building || !failed_build_message_.isEmpty());
+    // The Symbol page's own banner says more of a failed build of the open object.
+    build_notice_->setVisible(building || (!failed_build_message_.isEmpty() &&
+        !(size_ == Symbol && !showing_pair_page() && symbol_->reports_build_failure())));
     build_notice_->set_error(!building);
     if (building) {
         build_notice_->set_message("Scores out of date. Waiting for the running build to finish.");
@@ -1951,13 +2002,19 @@ void DiffWorkspace::update_build_notice()
     }
     else if (!current && failed_build_scores_.isEmpty())
         failed_build_scores_ = " No project scores are shown. Comparing again reads the objects on disk.";
-    qsizetype missing = 0;
-    if (current && !before_build_)
-        for (const auto& input : current->document["writing_inputs"].toArray())
-            missing += input.toObject()["missing"].toBool();
-    build_notice_->set_message(failed_build_message_ + failed_build_scores_ +
-        (missing == 0 ? QString{} : missing == 1 ? QString(" 1 object is missing, so its last scores are shown.")
-                                                 : QString(" %1 objects are missing, so their last scores are shown.").arg(missing)));
+    qsizetype missing = 0, unreadable = 0;
+    if (current && current != before_build_)
+        for (const auto& value : current->document["writing_inputs"].toArray()) {
+            missing += value.toObject()["missing"].toBool();
+            unreadable += value.toObject()["unreadable"].toBool();
+        }
+    const auto count = [](qsizetype objects, const QString& problem) {
+        return objects == 0 ? QString{}
+            : objects == 1 ? QString(" 1 object is %1; its last scores are shown.").arg(problem)
+                           : QString(" %1 objects are %2; their last scores are shown.").arg(objects).arg(problem);
+    };
+    const auto unread = count(missing, "missing") + count(unreadable, "unreadable");
+    build_notice_->set_message(failed_build_message_ + (unread.isEmpty() ? failed_build_scores_ : unread));
 }
 struct DiffWorkspace::ObjectNamesReview {
     std::uint64_t request;
@@ -2867,7 +2924,9 @@ void DiffWorkspace::reset_pages()
     ImageReviewBridge bridge = *review_bridge_;
     bridge.open_row = [this](auto row) { open_row(std::move(row)); };
     project_ = new ProjectPage(context_, navigate_, *this, bridge, 512ull * 1024 * 1024);
-    project_->set_open_object([this] { return object_path_; });
+    project_->set_open_object([this] {
+        return ProjectPage::OpenObject{object_path_, symbol_ && symbol_->has_comparison() && selected_["input"].toString() == object_path_};
+    });
     project_->setProperty("workspacePage", true);
     project_tables_->addWidget(project_);
     project_->findChild<QTabWidget *>("imageDiffTabs")->tabBar()->hide();
@@ -2939,7 +2998,8 @@ void DiffWorkspace::configure_actions()
     if (!symbol_->property("workspaceHooks").toBool())
     {
         symbol_->setProperty("workspaceHooks", true);
-        connect(symbol_, &SymbolPage::projectRowPresented, this, &DiffWorkspace::row_presented);
+        connect(symbol_, &SymbolPage::buildReportChanged, this, &DiffWorkspace::update_build_notice);
+    connect(symbol_, &SymbolPage::projectRowPresented, this, &DiffWorkspace::row_presented);
         connect(symbol_, &SymbolPage::comparisonShown, this, &DiffWorkspace::end_pair_handoff);
         connect(symbol_, &SymbolPage::namesPlanned, this, [this] {
             if (row_action_)
@@ -3381,6 +3441,7 @@ void DiffWorkspace::update_selection()
     // Only an object that was read whole can say that a symbol is gone. While it is missing, unreadable or still
     // being written, the Symbol page goes on showing the last diff and says so.
     const auto unread = symbol_gone_ ? input_read_problem(*current_frame, path, member) : InputReadProblem{};
+    offer_function_elsewhere(unread.kind == InputReadProblem::Kind::Missing);
     if (unread && symbol_->has_comparison() && pairing_ != Pairing::Chosen)
         symbol_gone_ = false;
     gone_->setProperty("waitingForBuild", unread.kind == InputReadProblem::Kind::Writing);
@@ -3440,6 +3501,7 @@ void DiffWorkspace::update_selection()
         // With the pair list on screen, the Symbol page lets go of the last diff it kept until now.
         if (pair_lost && showing_pair_page() && symbol_->has_comparison())
             symbol_->refresh_open_row();
+        update_build_notice();
     }
 }
 
@@ -3759,7 +3821,8 @@ void DiffWorkspace::update_score_availability()
         if (shown && !shown->document["comparison_scope"].toObject()["peer_inventory_complete"].toBool(true))
             object_problem = "Some inputs were unavailable during the comparison. These scores are out of date.";
         else if (object_problem.isEmpty() && object.data(ObjectTreeModel::OutOfDateRole).toBool())
-            object_problem = "This object changed on disk. Compare again to update its scores.";
+            object_problem = object.data(ObjectTreeModel::FactsRole).toJsonObject()["writing_problem"].toString(
+                "This object changed on disk. Compare again to update its scores.");
         object_->set_score_problem(object_problem);
         object_->set_edit_problem(project_->affected_only() ? mapping_edit_problem(captured) : QString{});
     }
@@ -3825,23 +3888,25 @@ void DiffWorkspace::update_pills()
             project_->affected_only() ? QString("project stale") : QString("stale"),
         score_problem, fix);
     stale->setProperty("warningPill", true);
+    // The Symbol page reads the problem of its object only while it is in front.
+    auto unread = symbol_->object_problem_label();
+    if (const auto captured = frame(); unread.isEmpty() && captured && symbol_->has_comparison() && !shown.isEmpty())
+        switch (input_read_problem(*captured, shown["input"].toString(), shown["member_identity"].toString()).kind) {
+        case InputReadProblem::Kind::Missing: unread = "missing"; break;
+        case InputReadProblem::Kind::Unreadable: unread = "unreadable"; break;
+        default: break;
+        }
     for (auto *chip : status_chips_)
         {
             const auto name = chip->objectName();
-            const bool needs = chip->level() == ChipLevel::Warning || chip->level() == ChipLevel::Error ||
+            // The stale chip of a diff whose object is missing or unreadable says so on the other pages.
+            const auto object_problem = name == "diffChipStale" ? unread : QString{};
+            const bool needs = !object_problem.isEmpty() || chip->level() == ChipLevel::Warning || chip->level() == ChipLevel::Error ||
                                name == "diffChipObjectChanged" || name == "diffChipStorage" ||
                                name == "diffChipReplicated";
             const auto open = [this, name, fix]
             {
-                if (name == "diffChipBuildFailed")
-                {
-                    if (auto *dock = findChild<QDockWidget *>("diffBuildDock"))
-                    {
-                        addDockWidget(Qt::BottomDockWidgetArea, dock);
-                        dock->show();
-                    }
-                }
-                else if (name.contains("Changed") || name.contains("Stale"))
+                if (name.contains("Changed") || name.contains("Stale"))
                     fix();
                 else if (name.startsWith("image"))
                 {
@@ -3861,9 +3926,11 @@ void DiffWorkspace::update_pills()
                     : QString{};
             const bool in_current_header = (size_ == Symbol || size_ == LinkedExe) && chip->isVisibleTo(this) &&
                 name != "diffChipObjectChanged";
+            const auto label = object_problem.isEmpty() ? chip->text() : object_problem;
             const auto words = needs && !chip->isHidden() && !in_current_header &&
+                    (name != "diffChipObjectChanged" || unread.isEmpty()) &&
                     (!name.contains("Stale") || (changed.isEmpty() && score_problem.isEmpty()))
-                    ? context + chip->text() : QString{};
+                    ? context + label : QString{};
             const bool contextual = !context.isEmpty() && !words.isEmpty();
             auto tip = chip->toolTip();
             if (contextual) {
@@ -3872,7 +3939,7 @@ void DiffWorkspace::update_pills()
                 tip.prepend("<p>" + words.toHtmlEscaped() + "</p>");
             }
             auto* button = pills_->set_pill("workspace_" + name, words, tip, open,
-                                          contextual ? " " + chip->text() : QString{});
+                                          contextual ? " " + label : QString{});
             const auto accessible_name = contextual ? words : QString{};
             if (button->accessibleName() != accessible_name)
                 button->setAccessibleName(accessible_name);

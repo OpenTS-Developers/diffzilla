@@ -13,6 +13,7 @@
 #include "diff_project.hpp"
 #include "diff_image_store.hpp"
 #include "diff_image_history_fields.hpp"
+#include "diff_image_figures.hpp"
 #include "diff_workspace_projection.hpp"
 #include "import_io.hpp"
 #include <QCoreApplication>
@@ -428,6 +429,128 @@ bool expected_objects_present(const diff::ImageModeOptions& options, const Nativ
         return std::filesystem::exists(*options.rebuilt_root / native_path(text(path)), error);
     });
 }
+// The symbols the run's own rows define, some of them only as one of several candidates.
+QSet<QString> defined_symbols(const ProjectSymbolRows& rows, qsizetype count, const NativeTaskControl& control)
+{
+    QSet<QString> defined;
+    for (qsizetype n = 0; n < count; ++n) {
+        diffzilla::detail::task_checkpoint(&control);
+        if (const auto id = rows.value(n, QLatin1StringView("symbol_id")).toString(); !id.isEmpty()) defined.insert(id);
+        for (const auto* key : {"candidates", "definition_candidates"})
+            for (const auto& candidate : rows.value(n, QLatin1StringView(key)).toArray()) defined.insert(candidate.toString());
+    }
+    return defined;
+}
+ModuleOrigin origin_of(const QString& name) { return parse_module_origin(utf8(name)).value_or(ModuleOrigin::Object); }
+// Puts the last scores of objects that are missing or unreadable into the totals of a run that could not read them.
+// `rows` are the frame's rows of those objects.
+void add_retained_totals(ImageDiffFrame& frame, QJsonObject& workspace, const std::vector<qsizetype>& rows,
+                         const QHash<QPair<QString, QString>, QJsonObject>& inputs, const QSet<QString>& defined)
+{
+    auto summary = frame.document["summary"].toObject();
+    auto missing = summary["not_in_any_object"].toObject();
+    const bool complete = missing["complete"].toBool();
+    // How the run counted each of its symbols that no object defines. It lists those of ordinary objects.
+    QHash<QString, QJsonObject> listed;
+    for (const auto& value : missing["symbols"].toArray())
+        listed.insert(value.toObject()["symbol_id"].toString(), value.toObject());
+    QHash<QString, qsizetype> chosen;
+    QHash<QString, const ProjectSymbol*> originals;
+    const auto rank = [&](const QJsonObject& row) {
+        return std::pair{inputs.value({row["input"].toString(), row["member_identity"].toString()})["module_id"] == row["module_id"],
+                         row["strict_percent"].toDouble(-1)};
+    };
+    for (const auto n : rows)
+        if (const auto row = frame.symbols.at(n).toObject(); !row["symbol_id"].toString().isEmpty()) {
+            const auto id = row["symbol_id"].toString();
+            originals.insert(id, nullptr);
+            if (const auto at = chosen.find(id); at == chosen.end()) chosen.insert(id, n);
+            else if (rank(row) > rank(frame.symbols.at(*at).toObject())) *at = n;
+        }
+    std::unordered_map<std::string_view, const Contribution*> contributions;
+    std::unordered_map<std::string_view, ModuleOrigin> modules;
+    for (const auto& module : frame.capture.revision.modules()) modules.emplace(module.id, module.origin);
+    for (const auto& contribution : frame.capture.revision.contributions()) contributions.emplace(contribution.id, &contribution);
+    for (const auto& symbol : frame.capture.revision.symbols())
+        if (const auto at = originals.find(text(symbol.id)); at != originals.end()) *at = &symbol;
+    std::vector<diff::RetainedRow> retained;
+    auto no_pair = workspace["no_pair"].toObject();
+    auto no_pair_rows = no_pair["rows"].toArray();
+    auto states = workspace["state_counts"].toObject();
+    auto without_numbered = workspace["without_numbered"].toInteger();
+    qint64 functions = 0, data = 0, bytes = 0;
+    for (const auto n : rows) {
+        const auto row = frame.symbols.at(n).toObject();
+        auto& entry = retained.emplace_back();
+        entry.row = nlohmann::json::parse(QJsonDocument(row).toJson(QJsonDocument::Compact).toStdString());
+        entry.origin = origin_of(inputs.value({row["input"].toString(), row["member_identity"].toString()})["origin"].toString());
+        const auto shown = row["display_state"].toString();
+        states[shown] = states[shown].toInteger() + 1;
+        without_numbered += shown != "numbered";
+        if (row["state"] == "unpaired" && !row["own"].toBool() && entry.origin == ModuleOrigin::Object) no_pair_rows.append(n);
+        const auto id = row["symbol_id"].toString();
+        entry.counted = id.isEmpty() || (chosen.value(id, -1) == n && !defined.contains(id));
+        const auto* original = originals.value(id);
+        if (!entry.counted || !original) continue;
+        diff::RetainedRow::Absent absent{ModuleOrigin::Object, original->kind == SymbolKind::Function,
+                                         static_cast<std::uint64_t>(row["target_bytes"].toInteger())};
+        if (const auto at = listed.constFind(id); at != listed.cend()) {
+            absent.bytes = static_cast<std::uint64_t>((*at)["size"].toInteger());
+            ++(absent.code ? functions : data);
+            bytes += (*at)["size"].toInteger();
+            entry.absent = absent;
+            listed.erase(at);
+            continue;
+        }
+        const auto owner = contributions.find(original->contribution_id);
+        if (owner != contributions.end())
+            if (const auto module = modules.find(owner->second->module_id); module != modules.end()) absent.origin = module->second;
+        // An ordinary symbol the complete list leaves out was not counted: it is a second name for something else.
+        if (absent.origin != ModuleOrigin::Object || (!complete && (owner != contributions.end() || original->size))) entry.absent = absent;
+    }
+    // Only the totals are needed there, not the lists.
+    auto totals = summary;
+    for (const auto* key : {"no_pair", "not_in_any_object"}) {
+        auto part = totals[key].toObject();
+        part.remove("rows");
+        part.remove("symbols");
+        part.remove("ranges");
+        totals[key] = part;
+    }
+    auto native = nlohmann::json::parse(QJsonDocument(totals).toJson(QJsonDocument::Compact).toStdString());
+    diff::add_retained_rows(native, retained);
+    const auto text_form = native.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    totals = QJsonDocument::fromJson(QByteArray::fromRawData(text_form.data(), static_cast<qsizetype>(text_form.size()))).object();
+    auto unpaired = totals["no_pair"].toObject();
+    unpaired["rows"] = no_pair_rows;
+    unpaired["count"] = no_pair_rows.size();
+    unpaired["ordinary_count"] = no_pair_rows.size() - totals["no_pair_comdats"].toInteger();
+    totals["no_pair"] = unpaired;
+    no_pair["rows"] = no_pair_rows;
+    no_pair["count"] = no_pair_rows.size();
+    workspace["no_pair"] = no_pair;
+    if (functions || data) {
+        QJsonArray left;
+        for (const auto& value : missing["symbols"].toArray())
+            if (listed.contains(value.toObject()["symbol_id"].toString())) left.append(value);
+        missing["symbols"] = left;
+        missing["count"] = left.size();
+        missing["functions"] = missing["functions"].toInteger() - functions;
+        missing["data"] = missing["data"].toInteger() - data;
+        missing["bytes"] = std::max<qint64>(0, missing["bytes"].toInteger() - bytes);
+        // The merged ranges still cover the symbols taken out.
+        missing["ranges_complete"] = false;
+        auto list = workspace["not_in_any_object"].toObject();
+        list["rows"] = left;
+        list["count"] = left.size();
+        list["ranges_complete"] = false;
+        workspace["not_in_any_object"] = list;
+    }
+    totals["not_in_any_object"] = missing;
+    workspace["state_counts"] = states;
+    workspace["without_numbered"] = without_numbered;
+    frame.document["summary"] = totals;
+}
 void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& report, const NativeTaskControl& control,
                         const ImageDiffFrame* previous = nullptr, std::string_view relabel_base = {},
                         const std::shared_ptr<ProjectRunTimes>& times = {}, bool use_previous_document = false)
@@ -512,6 +635,9 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
             return reasons.contains(path) && (!frame.options.focus_object || text(frame.options.focus_object->first) == path);
         };
         QSet<QString> retained;
+        std::vector<qsizetype> retained_rows;
+        QHash<QPair<QString, QString>, QJsonObject> retained_inputs;
+        QSet<QString> defined;
         if (previous && previous->selection_scope == frame.selection_scope) {
             // The run lists the symbols of an object it could not read as not in any object. Their last rows
             // replace those rows.
@@ -520,6 +646,16 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
                 if (const auto row = frame.symbols.at(n).toObject();
                     !row["input"].isString() && !row["symbol_id"].toString().isEmpty())
                     absent.insert(row["symbol_id"].toString(), n);
+            QSet<QString> defined_before;
+            if (!frame.options.focus_object) {
+                defined = defined_symbols(frame.symbols, frame.symbols.native_count(), control);
+                for (qsizetype n = 0; n < previous->symbols.size(); ++n)
+                    if (!reasons.contains(previous->symbols.value(n, QLatin1StringView("input")).toString()))
+                        defined_before.insert(previous->symbols.value(n, QLatin1StringView("symbol_id")).toString());
+            }
+            QHash<QString, const ProjectSymbol*> mapped;
+            for (const auto& symbol : frame.capture.revision.symbols())
+                mapped.insert(text(symbol.id), &symbol);
             QSet<QString> shown;
             QHash<qsizetype, qsizetype> row_indices;
             for (qsizetype n = 0; n < previous->symbols.size(); ++n) {
@@ -529,27 +665,34 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
                 if (!shows_earlier(path)) continue;
                 mark(row, reasons.value(path));
                 const auto symbol = row["symbol_id"].toString();
+                if (!symbol.isEmpty()) {
+                    // The mapping no longer has the symbol, or another object defines it now.
+                    const auto original = mapped.constFind(symbol);
+                    if (original == mapped.cend() || (defined.contains(symbol) && !defined_before.contains(symbol))) continue;
+                    row["original_name"] = text((*original)->name);
+                    if ((*original)->rva) row["original_rva"] = static_cast<qint64>((*original)->rva->value);
+                }
                 if (const auto at = symbol.isEmpty() ? absent.end() : absent.find(symbol); at != absent.end()) {
                     row_indices.insert(n, *at);
+                    retained_rows.push_back(*at);
                     frame.symbols.replace_extra(*at, row);
                     absent.erase(at);
                     shown.insert(symbol);
                     continue;
                 }
                 row_indices.insert(n, frame.symbols.size());
+                retained_rows.push_back(frame.symbols.size());
                 frame.symbols.append(row);
             }
             if (!shown.isEmpty()) {
-                auto list = workspace["not_in_any_object"].toObject();
-                QJsonArray rows;
-                for (const auto& value : list["rows"].toArray())
-                    if (!shown.contains(value.toObject()["symbol_id"].toString()))
-                        rows.append(value);
-                list["rows"] = rows;
-                if (list["count"].isDouble())
-                    list["count"] = rows.size();
-                workspace["not_in_any_object"] = list;
+                auto states = workspace["state_counts"].toObject();
+                states["not-built"] = std::max<qint64>(0, states["not-built"].toInteger() - shown.size());
+                workspace["state_counts"] = states;
+                auto totals = frame.document["summary"].toObject();
+                totals["not_built"] = std::max<qint64>(0, totals["not_built"].toInteger() - shown.size());
+                frame.document["summary"] = totals;
             }
+            QSet<QString> modules;
             for (const auto& value : previous->document["inputs"].toArray()) {
                 auto input = value.toObject();
                 const auto path = input["path"].toString();
@@ -569,7 +712,15 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
                 }
                 figures["workspace"] = groups;
                 input["figures"] = figures;
+                retained_inputs.insert({path, input["member_identity"].toString()}, input);
+                modules.insert(input["module_id"].toString());
                 add_input(input);
+            }
+            if (const auto fixed = workspace["fixed_modules"].toArray(); !fixed.isEmpty()) {
+                QJsonArray left;
+                for (const auto& value : fixed)
+                    if (!modules.contains(value.toObject()["module_id"].toString())) left.append(value);
+                workspace["fixed_modules"] = left;
             }
         }
         for (auto at = reasons.cbegin(); at != reasons.cend(); ++at)
@@ -579,14 +730,20 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
                 add_input(input);
             }
         frame.document["inputs"] = inputs;
-        if (previous && !frame.options.focus_object && !retained.isEmpty() && previous->document["summary"].isObject()) {
-            // While existing objects are being written, missing or unreadable, show the last complete project totals.
+        const bool being_written = std::ranges::any_of(pending, [](const auto& value) { return input_being_written(value.toObject()); });
+        if (!frame.options.focus_object && !retained.isEmpty() && !being_written)
+            add_retained_totals(frame, workspace, retained_rows, retained_inputs, defined);
+        else if (previous && !frame.options.focus_object && !retained.isEmpty() && previous->document["summary"].isObject()) {
+            // A run that finds objects still being written has no project totals. Show the last ones until it has.
             const auto run = frame.document["summary"].toObject();
             auto totals = previous->document["summary"].toObject();
             for (const auto* key : {"inputs", "unreadable", "rejected_inputs", "complete"})
                 if (run.contains(key)) totals[key] = run[key];
             frame.document["summary"] = totals;
         }
+        auto totals = frame.document["summary"].toObject();
+        totals["missing_inputs"] = std::ranges::count_if(pending, [](const auto& value) { return value.toObject()["missing"].toBool(); });
+        frame.document["summary"] = totals;
         objects["rows"] = object_rows;
         objects["count"] = object_rows.size();
         workspace["objects"] = objects;
@@ -1407,7 +1564,7 @@ void ProjectScores::drive(ProjectPage& page)
                                         frame->capture = capture;
                                         frame->input_epoch = slot->input_epoch;
                                         frame->scores_generation = capture.generation;
-                                        complete_run_frame(*frame, *report, control);
+                                        complete_run_frame(*frame, *report, control, metadata_basis.get());
                                         frame->native_report = std::make_shared<const diff::ImageModeReport>(std::move(*report));
                                         slot->complete = std::move(frame);
                                         slot->metadata_replayed = true;
@@ -1653,7 +1810,7 @@ void ProjectScores::drive(ProjectPage& page)
                 if (changes.global_observations_unchanged())
                     if (auto report = diff::replay_image_report(*report_replay, *slot->context, changes, &control)) {
                         auto frame = std::make_shared<ImageDiffFrame>(*slot->basis);
-                        complete_run_frame(*frame, *report, control);
+                        complete_run_frame(*frame, *report, control, published.get());
                         retain_run_report(*slot, std::move(*report));
                         frame->native_report = slot->native_report;
                         slot->run = {};
@@ -1743,12 +1900,24 @@ void ProjectScores::drive(ProjectPage& page)
                 self->actions();
                 if (self)
                     self->queue_drive();
+                if (self)
+                    QTimer::singleShot(0, self, &ProjectPage::follow_missed_change);
             });
             try {
                 if (self->runs_->active == slot)
                     self->runs_->active.reset();
                 const bool retained = self->runs_->current == slot || self->runs_->background == slot;
                 if (!retained || slot->input_epoch != self->input_epoch_ || slot->stop.stop_requested()) {
+                    // This run cannot go on, and its frame may already be used up.
+                    if (self->runs_->background == slot)
+                        self->runs_->background.reset();
+                    if (self->runs_->current == slot) {
+                        self->runs_->current.reset();
+                        if (slot->request == self->request_ && !self->capturing_) {
+                            self->repeat_open_object_first();
+                            self->schedule();
+                        }
+                    }
                     return;
                 }
                 const auto scores = self->context_->project_scores();
@@ -1764,6 +1933,7 @@ void ProjectScores::drive(ProjectPage& page)
                         } catch (const InputWaitInterrupted& wait) {
                             self->inputs_changed_ = true;
                             if (wait.reason == InputWaitInterrupted::Unfocused) {
+                                self->repeat_open_object_first();
                                 self->schedule();
                             } else {
                                 auto basis = slot->basis ? slot->basis : std::shared_ptr<const ImageDiffFrame>(slot->preparing);
@@ -1938,6 +2108,9 @@ void ProjectScores::drive(ProjectPage& page)
                                     : "Open object compared. Comparing the project…");
                                 QTimer::singleShot(0, self, [self] {
                                     if (!self)
+                                        return;
+                                    // A comparison that started meanwhile reads the current objects already.
+                                    if (self->capturing_)
                                         return;
                                     self->advance_inputs(true);
                                     self->schedule();
@@ -2507,7 +2680,7 @@ void ProjectScores::prepare_actions(std::shared_ptr<const ImageDiffFrame> source
             options.rebind_retained = true;
         }
         auto report=diff::image_mode_report(source->capture.revision,*source->capture.image,options,&control);
-        complete_run_frame(*frame,report,control);frame->native_report=std::make_shared<const diff::ImageModeReport>(std::move(report));
+        complete_run_frame(*frame,report,control,source.get());frame->native_report=std::make_shared<const diff::ImageModeReport>(std::move(report));
         *result = std::move(frame);
     },[self,alive,request,result,receive=std::move(receive),deferred=std::move(deferred)](std::exception_ptr error,auto){
         if(!self)return;QTimer::singleShot(0,self,[self,request]{if(self)self->selections_.erase(request);});if(!alive)return;
@@ -2543,7 +2716,7 @@ void ProjectScores::recompare(ImageContextCapture capture, bool changed_outputs,
     if (driver && driver->frame_ && refresh_input.isEmpty() &&
         run_policy(*driver->frame_, driver->frame_->options) == policy) {
         if (by_hand || (!driver->run_in_flight() && (changed_outputs || !driver->comparison_queued_or_running())))
-            driver->refresh(false, changed_outputs);
+            driver->refresh(false, changed_outputs, by_hand);
         return;
     }
     if (!published->inputs.valid() && !changed_outputs) { emit unavailable("The object data is no longer in the cache. Press Refresh to compare your objects again."); return; }
@@ -2599,7 +2772,7 @@ void ProjectScores::recompare(ImageContextCapture capture, bool changed_outputs,
             }
         }
         auto report = replayed ? std::move(*replayed) : run.take_report();
-        complete_run_frame(*frame, report, control);
+        complete_run_frame(*frame, report, control, previous.get());
         ImageRunSlot retained; retained.source_admitted = bool(previous->native_report);
         retain_run_report(retained, std::move(report));
         frame->native_report = std::move(retained.native_report);

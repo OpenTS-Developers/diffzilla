@@ -8,9 +8,13 @@
 #include "workspace_figures_fixture.hpp"
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDockWidget>
 #include <QLabel>
 #include <QPushButton>
+#include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
@@ -49,18 +53,33 @@ void write_bytes(const fs::path& file, const auto& bytes)
     output.exceptions(std::ios::badbit | std::ios::failbit);
     output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
-void write_object(const fs::path& file, const char* name, const std::vector<std::byte>& code)
+struct Definition
 {
-    const Section section{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{code}};
-    write_bytes(file, emit_coff(ExportPlan({section},
-        {{"code", name, SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0},
-          static_cast<std::uint32_t>(code.size())}}, {})).bytes);
+    const char* name;
+    std::vector<std::byte> code;
+};
+void write_object(const fs::path& file, const std::vector<Definition>& definitions)
+{
+    std::vector<std::byte> bytes;
+    std::vector<Symbol> symbols;
+    for (const auto& [name, code] : definitions) {
+        while (bytes.size() % 16)
+            bytes.push_back(std::byte{0x90});
+        symbols.push_back({name, name, SymbolBinding::External, SymbolKind::Function,
+                           DefinedSymbol{"text", static_cast<std::uint32_t>(bytes.size())}, static_cast<std::uint32_t>(code.size())});
+        bytes.insert(bytes.end(), code.begin(), code.end());
+    }
+    const Section section{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{bytes}};
+    write_bytes(file, emit_coff(ExportPlan({section}, symbols, {})).bytes);
 }
+void write_object(const fs::path& file, const char* name, const std::vector<std::byte>& code) { write_object(file, {{name, code}}); }
+const std::vector<std::byte> second_body{std::byte{0xb8}, std::byte{9}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0xc3}};
 struct Fixture
 {
     QTemporaryDir directory;
     fs::path base = native_path(directory.path()), objects = base / "objects", object = objects / "one/item.obj",
-             script = base / "build.cmd", next = base / "next.obj";
+             script = base / "build.cmd", next = base / "next.obj", other = objects / "two/other.obj",
+             source = base / "project/unit.cpp";
     bool library = false;
     std::shared_ptr<ProjectContext> context = std::make_shared<ProjectContext>();
     std::unique_ptr<DiffWorkspace> window;
@@ -76,7 +95,7 @@ struct Fixture
         builder.declare_table = false;
         auto bytes = builder.build();
         const auto entry = body(-1);
-        const std::vector<std::byte> second{std::byte{0xb8}, std::byte{9}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0xc3}};
+        const auto& second = second_body;
         std::ranges::copy(entry, bytes.begin() + 0x200);
         std::ranges::copy(second, bytes.begin() + 0x200 + 0x140);
         const auto size = static_cast<std::uint32_t>(entry.size());
@@ -108,9 +127,10 @@ struct Fixture
         const std::string line = "call \"" + QDir::toNativeSeparators(ws::path(script)).toStdString() + "\"";
         project.diff_configuration = parse_diff_configuration({{"diff.toml",
             "schema_version=1\nrebuilt_root='../objects'\n[build]\nobject_command='" + line + "'\ncommand='" + line +
-            "'\n" + (library ? std::string{} : "[units.unit]\nobject_path='one/item.obj'\n") + peer_unit}});
+            "'\n" + (library ? std::string{} : "[units.unit]\nobject_path='one/item.obj'\nsource_path='unit.cpp'\n") + peer_unit}});
         const auto root = base / "project";
         save_project_new(project, root);
+        std::ofstream(source) << "int entry();\n";
         write(object, "Entry", body());
         ws::previously_written(object);
         context->session().open(ws::path(root), ws::path(image_path));
@@ -203,6 +223,32 @@ struct Fixture
             }, "The comparison did not settle");
         }
         QTest::qWait(200);
+    }
+    void refresh()
+    {
+        find<QAction>("imageDiffRefreshAction")->trigger();
+        settle();
+    }
+    // The Build result above every page; empty while it is hidden.
+    QString notice() const
+    {
+        const auto* banner = static_cast<SetupBanner*>(find<QWidget>("workspaceBuildNotice"));
+        return banner->isVisible() ? banner->message() : QString{};
+    }
+    QString project_banner() const
+    {
+        const auto* banner = static_cast<SetupBanner*>(find<QWidget>("imageDiffBanner"));
+        return banner->isVisible() ? banner->message() : QString{};
+    }
+    QJsonObject workspace_counts() const { return window->frame()->document["workspace"].toObject()["state_counts"].toObject(); }
+    QJsonObject summary() const { return window->frame()->document["summary"].toObject(); }
+    // What the window says on every page.
+    QStringList pills() const
+    {
+        QStringList shown;
+        for (const auto* button : window->findChildren<QToolButton*>(QRegularExpression("^workspace(_|CompareAgain|GlobalScores)")))
+            if (button->isVisible()) shown << button->text();
+        return shown;
     }
     QString banner() const
     {
@@ -441,6 +487,7 @@ class GuiFailedBuildTests final : public QObject
             QCOMPARE(after["matched"], before["matched"]);
             QCOMPARE(after["differing"], before["differing"]);
             QCOMPARE(f.window->frame()->document["inputs"].toArray().size(), 2);
+            QVERIFY2(f.pills().contains("one/item.obj: missing") && !f.pills().join('|').contains("changed"), qPrintable(f.pills().join('|')));
             f.capture("project-page");
             // The change since the last build is measured from the last comparison that had the object.
             f.good("Entry", body(-1));
@@ -464,6 +511,369 @@ class GuiFailedBuildTests final : public QObject
             f.settle();
             QVERIFY(f.row("Second").isEmpty());
             QCOMPARE(f.window->frame()->document["inputs"].toArray().size(), 1);
+        });
+    }
+    void a_failed_build_does_not_stop_the_totals()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            const auto functions = f.summary()["measured"].toObject()["functions"];
+            QCOMPARE(functions.toInteger(), 2);
+            QCOMPARE(f.summary()["measured"].toObject()["confirmed"].toInteger(), 1);
+            const auto before = f.summary();
+            const auto counts = f.workspace_counts();
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            // Every total is as it was with the object.
+            for (const auto* key : {"measured", "measured_data", "may_change", "matched", "differing", "paired", "below_full", "not_built"})
+                QCOMPARE(f.summary()[key], before[key]);
+            QCOMPARE(f.summary()["not_in_any_object"].toObject()["count"], before["not_in_any_object"].toObject()["count"]);
+            QCOMPARE(f.workspace_counts(), counts);
+            // A good build of another object counts although this one is still missing.
+            auto changed = second_body;
+            changed[1] = std::byte{8};
+            write_object(f.next, "Second", changed);
+            f.commands("copy /y " + f.native(f.next) + " " + f.native(f.other) + " >nul\n");
+            f.build(Button::Header);
+            f.settle();
+            QCOMPARE(f.row("Entry")["missing"].toBool(), true);
+            QCOMPARE(f.summary()["measured"].toObject()["functions"], functions);
+            QCOMPARE(f.summary()["measured"].toObject()["confirmed"].toInteger(), 0);
+            QCOMPARE(f.summary()["matched"].toInteger(), 0);
+            QCOMPARE(f.summary()["differing"].toInteger(), 2);
+            QVERIFY(f.summary()["measured"].toObject()["match_percent"].toDouble() < before["measured"].toObject()["match_percent"].toDouble());
+            f.window->set_size(DiffWorkspace::Project);
+            f.settle();
+            QVERIFY(f.find<QLabel>("summaryOutOfDate")->text().contains("Totals include one object with scores out of date."));
+            QCOMPARE(f.find<QLabel>("imageDiffCountChip_missing_inputs")->text(), QString("1 object missing"));
+        });
+    }
+    void a_symbol_removed_from_the_mapping_leaves_a_missing_object()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.place();
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            f.context->session().delete_symbol("entry");
+            f.settle();
+            QVERIFY(f.row("Entry").isEmpty());
+            f.require_place("symbol removed");
+            QVERIFY2(f.banner().contains("The mapping no longer has this symbol."), qPrintable(f.banner()));
+        });
+    }
+    void a_refresh_after_a_failed_build_drops_what_was_missing_before()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            fs::remove(f.other);
+            f.settle();
+            QVERIFY(f.row("Second")["missing"].toBool());
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            QVERIFY(f.row("Second")["missing"].toBool() && f.row("Entry")["missing"].toBool());
+            QCOMPARE(f.window->frame()->document["inputs"].toArray().size(), 2);
+            f.refresh();
+            QVERIFY(f.row("Second").isEmpty());
+            QVERIFY(f.row("Entry")["missing"].toBool());
+            f.require_not_current();
+        });
+    }
+    void other_functions_of_a_missing_object_say_why_they_do_not_open()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.place();
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            // Another function replaces the diff, and the missing object's own row says why it opens nothing.
+            const auto frame = f.window->frame();
+            QVERIFY(f.window->open_row(f.context->project_scores()->row(frame, f.row("Second"))));
+            f.settle();
+            auto* tree = f.find<QTreeView>("workspaceTree");
+            const auto item = static_cast<ObjectTreeFilter*>(tree->model())->mapFromSource(f.tree_object());
+            QVERIFY(item.isValid());
+            emit tree->activated(item);
+            auto* rows = f.find<QTreeView>("workspaceObjectRows");
+            QModelIndex entry;
+            for (int group = 0; group < rows->model()->rowCount(); ++group)
+                for (int n = 0; n < rows->model()->rowCount(rows->model()->index(group, 0)); ++n)
+                    if (const auto index = rows->model()->index(n, 0, rows->model()->index(group, 0));
+                        index.data(Qt::UserRole).toJsonObject()["name"] == "Entry")
+                        entry = index;
+            QVERIFY(entry.isValid());
+            rows->setCurrentIndex(entry);
+            f.find<QAction>("workspaceObjectOpen")->trigger();
+            QCOMPARE(f.window->size(), DiffWorkspace::Object);
+            const auto* notice = f.find<QLabel>("workspaceRowNotice");
+            QVERIFY(notice && notice->isVisible());
+            QCOMPARE(notice->text(), QString("The diff of Entry cannot be opened. one/item.obj is missing from your objects folder. "
+                                             "Build it to compare it again."));
+            f.capture("row-of-missing-object");
+            for (const auto* action : {"workspaceObjectPair", "workspaceObjectApplyName", "workspaceObjectOwn"})
+                QVERIFY2(!f.find<QAction>(action)->isEnabled(), action);
+            QVERIFY(f.window->open_row(f.context->project_scores()->row(f.window->frame(), f.row("Second"))));
+            QVERIFY(!notice->isVisible());
+        });
+    }
+    void a_function_that_moved_is_offered_where_it_is_now()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.place();
+            write_object(f.next, {{"Second", second_body}, {"Entry", body(9)}});
+            f.commands("copy /y " + f.native(f.next) + " " + f.native(f.other) + " >nul\ndel " + f.native(f.object) + "\n");
+            f.build(Button::Header);
+            f.settle();
+            f.require_place("moved");
+            int listed = 0;
+            for (const auto& value : f.window->frame()->symbols)
+                listed += value.toObject()["name"] == "Entry" && value.toObject()["base_symbol_index"].isDouble();
+            QCOMPARE(listed, 1);
+            QCOMPARE(f.summary()["measured"].toObject()["functions"].toInteger(), 2);
+            QVERIFY2(f.banner().contains("This function is in two/other.obj now."), qPrintable(f.banner()));
+            auto* open = f.find<QPushButton>("diffBannerElsewhere");
+            QVERIFY(open && open->isVisible());
+            QCOMPARE(open->text(), QString("Open in two/other.obj"));
+            f.capture("moved");
+            open->click();
+            f.settle();
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            QVERIFY(Probe::applied_generation(*f.window->symbol_page()));
+            QCOMPARE(f.banner(), QString{});
+            QCOMPARE(f.window->symbol_page()->property("projectRowFacts").toJsonObject()["input"].toString(), QString("two/other.obj"));
+        });
+    }
+    void another_object_with_the_same_function_does_not_replace_a_missing_one()
+    {
+        guarded([&] {
+            Fixture f;
+            write_object(f.other, {{"Second", second_body}, {"Entry", body(9)}});
+            f.refresh();
+            f.open();
+            f.place();
+            const auto before = f.summary();
+            const auto path = f.window->symbol_page()->property("projectRowFacts").toJsonObject()["input"].toString();
+            f.object = f.objects / native_path(path);
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            f.require_place("one of two objects missing");
+            QVERIFY(!f.shows("diffBannerElsewhere"));
+            QCOMPARE(f.summary()["measured"].toObject()["functions"], before["measured"].toObject()["functions"]);
+            QCOMPARE(f.window->frame()->document["inputs"].toArray().size(), 2);
+        });
+    }
+    void a_deleted_objects_folder_leaves_the_diff_where_it_was()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.place();
+            f.commands("rmdir /s /q " + f.native(f.objects) + "\necho unit.cpp(12) : error C2065: 'count': undeclared identifier\nexit /b 2\n");
+            f.build(Button::Header);
+            f.settle();
+            f.require_place("no folder");
+            QVERIFY(!fs::exists(f.objects));
+            QVERIFY2(f.banner().contains("The build failed and item.obj is missing. This diff is from before the build."), qPrintable(f.banner()));
+            QVERIFY2(!f.banner().contains("Cannot watch") && !f.banner().contains("Comparing"), qPrintable(f.banner()));
+            QVERIFY2(!f.project_banner().contains("Cannot watch") && f.project_banner().contains("does not exist"), qPrintable(f.project_banner()));
+            f.capture("no-folder");
+            fs::create_directories(f.objects / "one");
+            fs::create_directories(f.objects / "two");
+            write_object(f.other, "Second", second_body);
+            f.good("Entry", body(9));
+            f.build(Button::Header);
+            f.settle();
+            f.require_place("folder back");
+            QCOMPARE(f.project_banner(), QString{});
+            QVERIFY(Probe::applied_generation(*f.window->symbol_page()));
+            QCOMPARE(f.banner(), QString{});
+        });
+    }
+    void another_mapping_while_the_object_is_missing_does_not_leave_the_page_stale()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            auto* source = f.window->symbol_page()->findChild<QComboBox*>("diffTargetSource");
+            QVERIFY(source);
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            source->setCurrentIndex(1);
+            f.settle();
+            f.good("Entry", body(9));
+            f.build(Button::Header);
+            f.settle();
+            source->setCurrentIndex(0);
+            f.settle();
+            QTRY_VERIFY_WITH_TIMEOUT(Probe::applied_generation(*f.window->symbol_page()), 10000);
+            QCOMPARE(f.banner(), QString{});
+        });
+    }
+    void a_failed_build_is_reported_once()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.place();
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            QCOMPARE(f.notice(), QString{});
+            QVERIFY(f.shows("diffBannerOpenError") && f.shows("diffBannerOutput") && f.shows("diffBannerCopyLog"));
+            QVERIFY(!f.shows("diffBannerOptions"));
+            QVERIFY(f.shows("diffChipStale") && !f.shows("diffChipObjectChanged"));
+            QVERIFY(f.find<QLabel>("diffChipStale")->toolTip().contains("one/item.obj is missing"));
+            for (const auto* action : {"diffPairDefinition", "diffWeakDeclaration", "diffWeakDecisions", "diffUnitWeak"})
+                if (const auto* offered = f.find<QAction>(action)) QVERIFY2(!offered->isEnabled(), action);
+            f.window->set_size(DiffWorkspace::Project);
+            f.settle();
+            QCOMPARE(f.notice(), QString("Build failed with exit code 2. 1 object is missing; its last scores are shown."));
+            QVERIFY2(f.pills().contains("one/item.obj: missing"), qPrintable(f.pills().join('|')));
+            QVERIFY2(!f.pills().join('|').contains("object changed") && !f.pills().join('|').contains("build failed"), qPrintable(f.pills().join('|')));
+            // With every object missing, the notice counts them all.
+            f.commands("del " + f.native(f.other) + "\nexit /b 2\n");
+            f.build(Button::Header);
+            f.settle();
+            QCOMPARE(f.notice(), QString("Build failed with exit code 2. 2 objects are missing; their last scores are shown."));
+        });
+    }
+    void a_long_error_does_not_widen_the_window()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.commands("del " + f.native(f.object) + "\necho unit.cpp(12) : error C2664: " + std::string(600, 'x') + "\nexit /b 2\n");
+            f.build(Button::Header);
+            f.settle();
+            const auto* banner = f.window->symbol_page()->findChild<QWidget*>("diffBanner");
+            QVERIFY(banner && banner->isVisible());
+            QVERIFY(f.banner().size() < 300);
+            QVERIFY(banner->toolTip().contains(QString(600, 'x')));
+            const auto* button = f.find<QPushButton>("diffBannerOutput");
+            const auto* message = banner->findChild<QLabel*>();
+            QVERIFY(message && button->mapTo(banner, QPoint()).x() >= message->geometry().right());
+            QVERIFY(banner->minimumSizeHint().width() < 500);
+            f.window->resize(700, 640);
+            f.settle();
+            f.capture("narrow");
+            // Too narrow for both side by side, the buttons go under the message.
+            QWidget host;
+            host.resize(1600, 600);
+            host.show();
+            SetupBanner narrow("narrowBanner", &host);
+            auto* action = new QPushButton("Show build output", &narrow);
+            narrow.add_button(action);
+            narrow.set_message(f.banner());
+            narrow.show();
+            const auto width = narrow.minimumSizeHint().width();
+            narrow.resize(4 * width, 200);
+            QTRY_VERIFY(action->x() > narrow.findChild<QLabel*>()->geometry().right());
+            narrow.resize(width + 10, 400);
+            QTRY_VERIFY(action->y() > narrow.findChild<QLabel*>()->geometry().bottom());
+        });
+    }
+    void project_defaults_do_not_lose_the_last_scores()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.place();
+            f.failing();
+            f.build(Button::Header);
+            f.settle();
+            QVERIFY(!f.window->symbol_page()->findChild<QPushButton*>("diffRememberPreferences")->isEnabled());
+            auto* defaults = f.window->findChild<QPushButton*>("imageDiffSaveDefaults");
+            QVERIFY(defaults && defaults->isEnabled());
+            defaults->click();
+            f.settle();
+            QVERIFY(!f.row("Entry").isEmpty());
+            f.require_place("project defaults saved");
+        });
+    }
+    void a_build_on_a_source_change_that_fails_leaves_the_diff_where_it_was()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.place();
+            f.failing();
+            f.find<QAction>("diffBuildPanelAction")->trigger();
+            auto* watch = f.panel->findChild<QCheckBox*>("buildOnSourceChange");
+            QVERIFY(watch->isEnabled());
+            watch->setChecked(true);
+            QTRY_VERIFY_WITH_TIMEOUT(f.panel->watching_sources(), 15000);
+            QSignalSpy finished(f.panel, &BuildPanel::finished);
+            std::ofstream(f.source, std::ios::app) << "// edited\n";
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 20000);
+            f.settle();
+            f.require_place("failed build on a source change");
+            f.require_not_current();
+            f.good("Entry", body(9));
+            const auto watched = [&] { return f.panel->findChild<QLabel*>("diffBuildStatus")->text(); };
+            QTRY_VERIFY2_WITH_TIMEOUT(watch->isChecked() && f.panel->watching_sources(), qPrintable(watched()), 15000);
+            std::ofstream(f.source, std::ios::app) << "// edited again\n";
+            QTRY_VERIFY2_WITH_TIMEOUT(finished.count() == 2, qPrintable(watched()), 20000);
+            f.settle();
+            f.require_place("good build on a source change");
+            QVERIFY(Probe::applied_generation(*f.window->symbol_page()));
+        });
+    }
+    void a_comparison_that_starts_before_the_project_follows_the_open_object()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            auto* status = f.window->project_page()->findChild<QLabel*>("imageDiffStatus");
+            bool overtaken = false;
+            const auto connection = connect(f.context->project_scores().get(), &ProjectScores::changed, f.window.get(), [&] {
+                if (overtaken || !status->text().startsWith("Open object compared.")) return;
+                overtaken = true;
+                // Queued ahead of the step that compares the project next.
+                QTimer::singleShot(0, f.window.get(), [&] { f.find<QAction>("imageDiffRefreshAction")->trigger(); });
+            });
+            f.write(f.object, "Entry", body(9));
+            QTRY_VERIFY_WITH_TIMEOUT(overtaken, 15000);
+            disconnect(connection);
+            f.settle();
+            QVERIFY(Probe::applied_generation(*f.window->symbol_page()));
+        });
+    }
+    void a_quickly_rewritten_object_is_compared_in_the_end()
+    {
+        guarded([&] {
+            // DIFFZILLA_REWRITE_ROUNDS repeats this for a stress run.
+            const int rounds = std::max(1, qEnvironmentVariableIntValue("DIFFZILLA_REWRITE_ROUNDS"));
+            Fixture f;
+            f.open();
+            // diffzilla can have the object open for a moment, as it can while a compiler writes it.
+            const auto rewrite = [&](int changed) {
+                try { f.write(f.object, "Entry", body(changed)); return true; } catch (const std::exception&) { return false; }
+            };
+            for (int round = 0; round < rounds; ++round) {
+                for (int n = 0; n < 6; ++n) {
+                    std::error_code busy;
+                    fs::remove(f.object, busy);
+                    QTest::qWait(QRandomGenerator::global()->bounded(20, 330));
+                    rewrite(n + round % 7);
+                    QTest::qWait(QRandomGenerator::global()->bounded(20, 330));
+                }
+                QTRY_VERIFY_WITH_TIMEOUT(rewrite(9), 5000);
+                QTRY_VERIFY2_WITH_TIMEOUT(Probe::applied_generation(*f.window->symbol_page()) && f.banner().isEmpty() &&
+                                              !f.window->project_page()->comparison_queued_or_running(),
+                                          qPrintable(QString("round %1: %2 %3 | %4").arg(round).arg(f.banner(), Probe::state(*f.window->project_page()), Probe::state(*f.window->symbol_page()))), 20000);
+            }
         });
     }
     void a_cancelled_build_leaves_the_diff_where_it_was()

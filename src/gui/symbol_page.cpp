@@ -771,6 +771,11 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     banner_unit_ = new QPushButton("Options…", banner_); banner_unit_->setObjectName("diffBannerOptions");
     connect(banner_unit_, &QPushButton::clicked, options_, &OptionsWindow::present);
     banner_->add_button(banner_unit_);
+    banner_elsewhere_ = new QPushButton(banner_); banner_elsewhere_->setObjectName("diffBannerElsewhere");
+    banner_elsewhere_->setToolTip("Opens the function in the object that has it now.");
+    connect(banner_elsewhere_, &QPushButton::clicked, this, [this] { if (const auto open = open_elsewhere_) open(); });
+    banner_->add_button(banner_elsewhere_);
+    banner_elsewhere_->hide();
     auto *settings_fix = new QPushButton("Settings…", banner_);
     banner_settings_ = settings_fix;
     settings_fix->setObjectName("diffBannerSettings");
@@ -1593,10 +1598,16 @@ QString SymbolPage::rebuilt_only_reason(const QString& raw_name, const QString& 
 void SymbolPage::watch_object()
 {
     const auto directory = native_path(path_).parent_path();
-    if (object_watch_ && directory == object_watch_directory_)
+    if (object_watch_ && directory == object_watch_directory_ && object_watch_->problem().isEmpty())
         return;
     object_watch_directory_ = directory;
     const bool remote = network_path(QString::fromStdU16String(directory.u16string()));
+    std::error_code gone;
+    if (!remote && !std::filesystem::exists(directory, gone)) {
+        // The page says that the object is missing. The next comparison of it watches the new folder.
+        object_watch_.reset();
+        return;
+    }
     object_watch_ = std::make_unique<SourceChangeWatcher>(std::vector{directory}, [this, remote](std::vector<std::filesystem::path> paths, bool rescan) {
         const auto path = native_path(path_);
         const bool changed = remote
@@ -1626,7 +1637,12 @@ void SymbolPage::watch_object()
             }
         }
     }, this);
-    connect(object_watch_.get(), &SourceChangeWatcher::problemChanged, this, [this] { update_chrome(); });
+    connect(object_watch_.get(), &SourceChangeWatcher::problemChanged, this, [this, remote] {
+        std::error_code error;
+        if (!remote && !std::filesystem::exists(object_watch_directory_, error))
+            QTimer::singleShot(0, this, [this] { watch_object(); update_chrome(); });
+        update_chrome();
+    });
 }
 SymbolPage::BaseStamp SymbolPage::base_stamp() const
 {
@@ -1956,7 +1972,7 @@ void SymbolPage::update_chrome()
     presentation.original_only=one_side_==OneSide::OriginalOnly;presentation.rebuilt_only=one_side_==OneSide::RebuiltOnly;
     presentation.file=object_label();presentation.path=display_path(path_);presentation.module=module_name();presentation.status=status_->text();
     presentation.score_change=score_change_;presentation.build_failed=build_failure_here();presentation.build_active=build_active_;
-    presentation.object_unchanged=object_unchanged_;presentation.object_changed=object_changed_;presentation.loading=loading_;
+    presentation.object_unchanged=object_unchanged_;presentation.object_changed=object_changed_&&object_problem_.isEmpty();presentation.loading=loading_;
     presentation.stale=status_out_of_date_ && (result_ || previous_workspace_scores_);
     if(const auto* member=capture_.replicated.get()) {
         presentation.has_replica=true;presentation.replica_recorded=member->recorded;
@@ -2029,9 +2045,14 @@ void SymbolPage::update_chrome()
         : provisional ? QString("Provisional: this function compared alone at %1. Comparing the whole object…")
                             .arg(compared_at_.toString("HH:mm:ss"))
         : said;
+    const auto add_line = [&](const QString& line) {
+        banner_message += (banner_message.isEmpty() ? QString{} : banner_message.back().isPunct() ? QString("\n") : QString(".\n")) + line;
+    };
+    if (const auto note = earlier ? object_note() : QString{}; !note.isEmpty()) add_line(note);
     // The first error is what to fix, so it comes right after the build's sentence.
-    if (previous_build && !cancelled && !build_error_text_.isEmpty())
-        banner_message += (banner_message.isEmpty() ? QString{} : banner_message.back().isPunct() ? QString("\n") : QString(".\n")) + build_error_text_;
+    const bool shows_error = previous_build && !cancelled && !build_error_text_.isEmpty();
+    if (shows_error) add_line(elide_middle(build_error_text_, ui::banner_error_characters));
+    banner_->setToolTip(shows_error && build_error_text_.size() > ui::banner_error_characters ? build_error_text_.toHtmlEscaped() : QString{});
     if (!mask_warnings.isEmpty()) {
         if (failed || previous_build || needs_object) banner_message += '\n' + mask_warnings.join('\n');
         else banner_message = mask_warnings.join('\n');
@@ -2059,6 +2080,8 @@ void SymbolPage::update_chrome()
         set_empty_text(*symbols_, failed ? "No symbols to list" : "Choose your object to list its symbols");
     }
     banner_output_->setVisible(previous_build || build_active_);
+    banner_elsewhere_->setText(QString("Open in %1").arg(elide_middle(elsewhere_path_, ui::menu_name_characters)));
+    banner_elsewhere_->setVisible(earlier && !elsewhere_path_.isEmpty());
     banner_copy_log_->setVisible(previous_build);
     banner_open_error_->setVisible(previous_build && build_error_file_.has_value());
     // A replicated policy that can't be prepared at all refuses every comparison. One that is out of date is only not applied:
@@ -2067,7 +2090,8 @@ void SymbolPage::update_chrome()
     const bool needs_input = !package_source() && (!base_ || !base_problem_.isEmpty());
     banner_object_->setVisible(needs_input); banner_library_->setVisible(needs_input);
     banner_member_->setVisible(base_is_archive_ && archive_ && !archive_member_);
-    banner_unit_->setVisible(!mask_warnings.isEmpty() || (!active && !rebuilt_only && !needs_input && !package_source() && !build_active_ && !reads_suspended_));
+    banner_unit_->setVisible(!previous_build && !earlier &&
+        (!mask_warnings.isEmpty() || (!active && !rebuilt_only && !needs_input && !package_source() && !build_active_ && !reads_suspended_)));
     // Proof that a rebuild landed: when the object was written, and what that did to this symbol's score.
     QString built;
     if (!package_source() && !path_.isEmpty() && base_built_.isValid())
@@ -2086,6 +2110,8 @@ void SymbolPage::update_chrome()
     copy_bytes_->setEnabled(result_ && view_->can_copy_row());
     copy_address_->setEnabled(copy_bytes_->isEnabled());
     open_source_->setEnabled(build_panel_ && build_panel_->source_file());
+    if (const bool reported = reports_build_failure(); std::exchange(build_reported_, reported) != reported)
+        emit buildReportChanged();
 }
 SymbolPage::~SymbolPage()
 {
@@ -2176,9 +2202,42 @@ bool SymbolPage::package_source() const
 {
     return view_->source() == static_cast<int>(DiffTargetSource::Package);
 }
+QString SymbolPage::object_problem_label() const
+{
+    return object_problem_.isEmpty() || !result_ ? QString{} : object_missing_ ? QString("missing") : QString("unreadable");
+}
+QString SymbolPage::object_note() const
+{
+    if (!elsewhere_path_.isEmpty())
+        return QString("This function is in %1 now.").arg(elsewhere_path_);
+    if (const auto symbol = project_row_basis_ ? utf8(project_row_basis_->facts["symbol_id"].toString()) : std::string{};
+        !symbol.empty())
+        if (const auto frame = context_->project_scores()->frame(); frame && frame->capture.epoch == project_row_basis_->frame->capture.epoch &&
+            std::ranges::none_of(frame->capture.revision.symbols(), [&](const auto& mapped) { return mapped.id == symbol; }))
+            return QStringLiteral("The mapping no longer has this symbol.");
+    return {};
+}
+void SymbolPage::set_function_elsewhere(const QString& path, std::function<void()> open)
+{
+    open_elsewhere_ = std::move(open);
+    if (std::exchange(elsewhere_path_, path) != path) update_chrome();
+}
+void SymbolPage::set_objects_folder_problem(const QString& problem)
+{
+    if (std::exchange(folder_problem_, problem) == problem || !project_row_) return;
+    refresh_project_row();
+}
+void SymbolPage::show_object_problem(const QString& problem, bool missing)
+{
+    object_problem_ = problem;
+    object_missing_ = missing;
+    set_status(object_problem_, true);
+    actions();
+}
 void SymbolPage::source_changed()
 {
     remember_pair_after_compare_ = false;
+    object_problem_.clear(); object_missing_ = false;
     project_row_.reset();
     update_add_to_module();
     const bool next = package_source();
@@ -3127,6 +3186,13 @@ void SymbolPage::set_workspace_object(QString path, QString unit, std::shared_pt
         fill_symbols();
         actions();
     }
+    // A new comparison of the same object does not change what Build builds, so watching its source goes on.
+    const auto generation=session_.info().generation;const auto id=utf8(unit);
+    if (path==path_ && !id.empty() && ((id==build_unit_id_ && build_unit_generation_==generation) ||
+        (id==workspace_unit_id_ && path==workspace_unit_path_ && workspace_unit_ && workspace_unit_generation_==generation))) {
+        update_build_context();
+        return;
+    }
     path_=path;file_->setText(path);++workspace_object_request_;
     build_unit_id_.clear();build_unit_generation_=0;
     // update_build_context reads the unit, and reads it again after a busy or changed mapping.
@@ -3150,6 +3216,11 @@ void SymbolPage::refresh_data_scope()
 void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
 {
     if (!project_row_ || project_options_pending_ || reads_suspended_ || build_active_ || session_.busy()) { actions(); return; }
+    if (!folder_problem_.isEmpty() && result_) {
+        row_refresh_.reset();
+        show_object_problem(folder_problem_, true);
+        return;
+    }
     const auto scores = context_->project_scores();
     // A result rescored with local criteria can describe only one object. Use
     // the source report to find the next revision of the selected comparison.
@@ -3212,10 +3283,7 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
                                             : scope["member_identity"].toString();
         // Without the object there is nothing to compare or to look the symbol up in. The last diff stays.
         if (const auto problem = input_read_problem(*frame, path, member)) {
-            object_problem_ = problem.text;
-            object_missing_ = problem.kind == InputReadProblem::Kind::Missing;
-            set_status(object_problem_, true);
-            actions();
+            show_object_problem(problem.text, problem.kind == InputReadProblem::Kind::Missing);
             return;
         }
         same = same_symbol_row(*frame, identity, path, member);
@@ -4431,16 +4499,16 @@ void SymbolPage::actions()
     weak_declaration_button_->setEnabled(session_.info().loaded && session_.info().has_image && !session_.busy()
         && !package_source() && view_->source()==static_cast<int>(DiffTargetSource::Applied)
         && base_ && base_problem_.isEmpty() && !loading_ && !package_loading_ && !build_active_
-        && !reads_suspended_ && !weak_declaration_loading_);
+        && !reads_suspended_ && !weak_declaration_loading_ && object_problem_.isEmpty());
     weak_decisions_button_->setEnabled(session_.info().loaded && !session_.busy() && !package_source()
         && view_->source()==static_cast<int>(DiffTargetSource::Applied)
-        && !build_active_ && !reads_suspended_ && !weak_decision_loading_);
+        && !build_active_ && !reads_suspended_ && !weak_decision_loading_ && object_problem_.isEmpty());
     if(unit_weak_dialog_ && !weak_unit_stamp_.isEmpty() && weak_unit_stamp_!=unit_weak_stamp()) {
         weak_unit_stamp_.clear();
         unit_weak_dialog_->invalidate("The mapping, inputs, criteria or build state changed. Refresh the inputs.");
     }
     unit_weak_button_->setEnabled(!loading_ && !package_loading_ && !reads_suspended_ && !build_active_ &&
-        !session_.busy() && (package_source()?bool(package_):session_.info().loaded));
+        !session_.busy() && (package_source()?bool(package_):session_.info().loaded && object_problem_.isEmpty()));
     update_build_context();
     const bool active = current();
     member_button_->setEnabled(archive_&&!loading_&&!reads_suspended_&&!build_active_);
@@ -4547,7 +4615,7 @@ void SymbolPage::actions()
             : QString("Choose Applied mapping and a paired symbol before pairing the symbols."));
     pair_definition_->setEnabled(
         base_ && !package_source() && view_->source() == static_cast<int>(DiffTargetSource::Applied) &&
-        session_.info().loaded && !session_.busy() && !loading_ && !build_active_ && !reads_suspended_);
+        session_.info().loaded && !session_.busy() && !loading_ && !build_active_ && !reads_suspended_ && object_problem_.isEmpty());
     masks_->setEnabled(editable());
     masks_->setToolTip(
         masks_->isEnabled()
