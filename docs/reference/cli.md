@@ -42,12 +42,12 @@ diffzilla switch-storage PROJECT --image EXE --owner ID --file JSON (--preview |
 diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END | --all) [--preview]
 diffzilla edit PROJECT --changes REQUEST.toml [--image EXE] [--preview]
 diffzilla undo PROJECT --change CHANGE_ID
-diffzilla convert-relocations PROJECT [--preview]
+diffzilla convert-relocations PROJECT [--image EXE] [--preview]
 diffzilla set-compiler PROJECT --compiler msvc5|msvc6|watcom10.5|watcom10.6 [--preview]
 diffzilla recover PROJECT
 diffzilla repack PROJECT --out NEW_DIRECTORY
 diffzilla check PROJECT [--module NAME_OR_ID] [--image EXE] [--full]
-diffzilla rebind PROJECT --reloc ID --to SYMBOL_OR_CONTRIBUTION_ID
+diffzilla rebind PROJECT --reloc ID --to SYMBOL_OR_CONTRIBUTION_ID [--image EXE]
 diffzilla export PROJECT --image EXE --out NEW_DIRECTORY --module NAME_OR_ID [--rebuilt-object OBJ]
 diffzilla export PROJECT --image EXE --out NEW_DIRECTORY --all [--rebuilt-root DIRECTORY]
                  [--mode physical|unfolded] [--comparison-unit ID[,ID...]] [--emission ID[,ID...]]

@@ -617,13 +617,13 @@ void usage()
            "  scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END | --all) [--preview]\n"
            "  edit PROJECT --changes REQUEST.toml [--preview]\n"
            "  undo PROJECT --change CHANGE_ID\n"
-           "  convert-relocations PROJECT [--preview]\n"
+           "  convert-relocations PROJECT [--image EXE] [--preview]\n"
            "  set-compiler PROJECT --compiler msvc5|msvc6|watcom10.5|watcom10.6 [--preview]\n"
            "  recover PROJECT\n"
            "  repack PROJECT --out NEW_DIR\n"
            "  check PROJECT [--module NAME_OR_ID] [--image EXE] [--full]\n"
            "  check --image checks updated storage records. Use --full to check them all.\n"
-           "  rebind PROJECT --reloc ID --to SYMBOL_OR_ALLOCATION_ID\n"
+           "  rebind PROJECT --reloc ID --to SYMBOL_OR_ALLOCATION_ID [--image EXE]\n"
            "  export PROJECT --image EXE --out NEW_DIR --module NAME_OR_ID [--rebuilt-object OBJ]\n"
            "  export PROJECT --image EXE --out NEW_DIR --all [--rebuilt-root DIR]\n"
            "    [--mode physical|unfolded] [--comparison-unit OBJECT_ID[,OBJECT_ID...]] [--emission ID[,ID...]]\n"
@@ -754,10 +754,10 @@ int cli_main(int argc, char** argv)
         {"edit", {"--changes", "--preview", "--image"}},
         {"undo", {"--change"}},
         {"recover", {}},
-        {"convert-relocations", {"--preview"}},
+        {"convert-relocations", {"--image", "--preview"}},
         {"set-compiler", {"--compiler", "--preview"}},
         {"repack", {"--out"}},
-        {"rebind", {"--reloc", "--to"}},
+        {"rebind", {"--reloc", "--to", "--image"}},
         {"export",
          {"--module", "--image", "--out", "--rebuilt-object", "--all", "--rebuilt-root", "--mode", "--comparison-unit",
           "--emission"}},
@@ -1417,10 +1417,12 @@ int cli_main(int argc, char** argv)
                       << counts.hand_added << " hand-added undecided records become relocations; " << counts.dangling_decision
                       << " previously flagged relocations with missing targets become relocations; " << counts.existing_without_target
                       << " existing relocations without targets are unchanged.\n";
+            std::optional<diffzilla::PeImage> original_image;
+            if (options.contains("--image")) original_image = diffzilla::load_pe(native_path(options.at("--image")));
             diffzilla::ProjectEditor editor(snapshot);
             editor.apply("Convert undecided relocations", [](diffzilla::Project& draft) {
                 diffzilla::convert_undecided_relocations(draft);
-            });
+            }, nullptr, original_image ? &*original_image : nullptr);
             return publish(snapshot, editor.prepare_save("Convert undecided relocations"), options.contains("--preview"));
         }
         const auto undecided = diffzilla::undecided_relocations(project);
@@ -1995,7 +1997,9 @@ int cli_main(int argc, char** argv)
         if (options.contains("--module")) module_id = diffzilla::resolve_module(project, options.at("--module")).id;
         if (command == "rebind") {
             const auto reference = diffzilla::rebind_project_reference(project, options.at("--reloc"), options.at("--to"));
-            const auto change_id = diffzilla::save_reference(snapshot, reference);
+            std::optional<diffzilla::PeImage> original_image;
+            if (options.contains("--image")) original_image = diffzilla::load_pe(native_path(options.at("--image")));
+            const auto change_id = diffzilla::save_reference(snapshot, reference, original_image ? &*original_image : nullptr);
             // Saving, or checking an unchanged row against the disk, finished the interrupted save first.
             announce_recovery();
             std::cout << reference.id << " -> " << reference.target_id << " + " << hex(reference.addend) << '\n';
@@ -2250,6 +2254,8 @@ int cli_main(int argc, char** argv)
         } else std::cout << (image ? "Metadata and image checks\n" : "Metadata checks only; executable backing was not checked\n");
         print_diagnostics(diagnostics, !module_id.empty());
         return command == "check" && std::ranges::any_of(diagnostics, [](const auto& d) { return d.severity == diffzilla::Severity::Error; }) ? 3 : 0;
+    } catch (const diffzilla::OriginalRequired& error) {
+        std::cerr << "Error: " << error.what() << (supported.at(command).contains("--image") ? ". Give --image EXE.\n" : "\n"); return 1;
     } catch (const std::exception& error) {
         std::cerr << "Error: " << error.what() << '\n'; return 1;
     }

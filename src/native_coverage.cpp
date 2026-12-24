@@ -502,7 +502,7 @@ void detail::validate_claim_edit(const Project& before, const Project& after, co
         mark_proofs(new_proofs, old_proofs, after);
     }
     if (affected.empty()) return;
-    if (!image) throw ValidationError("An edit affecting claims requires the verified original image");
+    if (!image) throw OriginalRequired("An edit affecting claims requires the verified original image");
     validate_claim_spans(after, *image, claims, affected, control);
 }
 

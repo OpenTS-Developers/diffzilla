@@ -2616,7 +2616,7 @@ void save_project_new(const Project& project, const fs::path& directory, bool re
     cleanup.path.clear();
 }
 
-std::string save_reference(const ProjectSnapshot& loaded, const ProjectReference& reference)
+std::string save_reference(const ProjectSnapshot& loaded, const ProjectReference& reference, const PeImage* image)
 {
     const auto& snapshot = loaded.project();
     if (snapshot.root.empty() || snapshot.digest.empty()) fail("reference edit requires a loaded snapshot");
@@ -2637,7 +2637,7 @@ std::string save_reference(const ProjectSnapshot& loaded, const ProjectReference
         ProjectEditor editor(loaded);
         editor.apply("Change relocation target", [&](Project& draft) {
             *std::ranges::find(draft.references, reference.id, &ProjectReference::id) = reference;
-        });
+        }, nullptr, image);
         return commit_project_changes(loaded, prepare_project_changes(loaded, editor.draft(), "Change relocation target")).change_id;
     };
     if (!snapshot.fold_groups.empty()) return through_grouped_edit();

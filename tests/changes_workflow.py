@@ -99,6 +99,31 @@ name = "_array"
     second = receipt(invoke(cli, "rebind", project, "--reloc", "r-array-end", "--to", "c-array"))
     invoke(cli, "undo", project, "--change", second)
     check(snapshot(project) == edited, "Narrow row save did not participate in durable undo")
+    # A claim in the section of the relocation needs the original, and the message says how to give it.
+    request(changes, edited, '''
+[[edit]]
+op = "claim"
+id = "unknown-bytes"
+add = true
+section = "l-text"
+start = 0x1040
+end = 0x1044
+content = "zero-bss"
+reason = "Unknown bytes"
+''')
+    receipt(invoke(cli, "edit", project, "--changes", changes, "--image", image_path))
+    # Without this key, a rebind saves more than the relocation's row, and that edit checks the claims.
+    manifest = project / "project.toml"
+    marked = manifest.read_bytes()
+    manifest.write_bytes(marked.replace(b"relocation_targets_version = 1\n", b""))
+    check(manifest.read_bytes() != marked, "The fixture has no version of its relocation targets")
+    claimed = snapshot(project)
+    rebind = ("rebind", project, "--reloc", "r-array-end", "--to", "c-array")
+    refused = invoke(cli, *rebind, expected=1)
+    check("requires the verified original image. Give --image EXE." in refused, "The refusal does not say how to give the original")
+    check(snapshot(project) == claimed, "A refused rebind changed files")
+    receipt(invoke(cli, *rebind, "--image", image_path))
+    check(snapshot(project) != claimed, "A rebind with the original did not save")
 
 
 def main():

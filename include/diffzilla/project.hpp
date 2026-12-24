@@ -335,7 +335,8 @@ ProjectSnapshot refresh_project_snapshot(const ProjectSnapshot& previous, Snapsh
                                          const NativeTaskControl* control, const SnapshotRefreshObserver& observer);
 void save_project_new(const Project& project, const std::filesystem::path& directory,
                       bool repartition = false, const NativeTaskControl* control = nullptr);
-std::string save_reference(const ProjectSnapshot& snapshot, const ProjectReference& reference);
+// An edit in a section with a claim needs `image`, the original.
+std::string save_reference(const ProjectSnapshot& snapshot, const ProjectReference& reference, const PeImage* image = nullptr);
 std::vector<std::vector<std::string>> parse_csv(std::string_view text);
 std::string write_csv(const std::vector<std::string>& header,
                       const std::vector<std::vector<std::string>>& rows);

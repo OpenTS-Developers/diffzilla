@@ -130,6 +130,9 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// An edit that has to read the original, and got none.
+class OriginalRequired : public ValidationError { public: using ValidationError::ValidationError; };
+
 class ExportLimitError : public ValidationError { public: using ValidationError::ValidationError; };
 
 class ExportPlan {

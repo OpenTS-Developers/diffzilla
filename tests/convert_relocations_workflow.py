@@ -1,6 +1,7 @@
 """Explicit conversion of synthetic legacy relocations through the real CLI."""
 import argparse
 import hashlib
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -160,9 +161,35 @@ def workflow(cli, parent):
     print("Legacy opens are unchanged; eight writes refuse; conversion, exact Undo and explicit ownerless repairs pass.")
 
 
+def with_claim(cli, parent):
+    root = Path(tempfile.mkdtemp(prefix="convert-claimed-", dir=parent))
+    image = root / "original.exe"
+    image.write_bytes(source_image())
+    project = root / "project"
+    project_fixture(project, source_image())
+    digest = re.search(r"Mapping snapshot ([a-f0-9]+)", run(cli, "inspect", project).stdout)[1]
+    request = root / "claim.toml"
+    request.write_text(f'schema_version = 1\ndescription = "Claim"\nbase_digest = "{digest}"\n'
+                       '[[edit]]\nop = "claim"\nid = "open"\nadd = true\nsection = "l-text"\nstart = 0x1040\nend = 0x1044\n'
+                       'content = "zero-bss"\nreason = "Unknown bytes"\n', encoding="utf-8", newline="\n")
+    claimed = run(cli, "edit", project, "--changes", request, "--image", image)
+    assert claimed.returncode == 0, (claimed.stdout, claimed.stderr)
+    rows = [[row[key] for key in HEADERS["relocs"]] for row in read_rows(project / RELOC_FILE)]
+    rows[0][7] = "unresolved"
+    write_csv(project / RELOC_FILE, HEADERS["relocs"], rows)
+    project_format.relist(project)
+    before = snapshot(project)
+    refused = run(cli, "convert-relocations", project)
+    assert refused.returncode == 1 and "requires the verified original image. Give --image EXE." in refused.stderr, (refused.stdout, refused.stderr)
+    assert snapshot(project) == before, "A refused conversion changed the mapping"
+    converted = run(cli, "convert-relocations", project, "--image", image)
+    assert converted.returncode == 0 and "Saved change" in converted.stdout, (converted.stdout, converted.stderr)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--work-dir", type=Path, required=True)
     args = parser.parse_args()
     workflow(args.cli, args.work_dir)
+    with_claim(args.cli, args.work_dir)

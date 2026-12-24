@@ -109,7 +109,7 @@ Reverses a saved change from its durable receipt and saves the reversal as a new
 ## rebind
 
 ```text
-diffzilla rebind PROJECT --reloc ID --to SYMBOL_OR_CONTRIBUTION_ID
+diffzilla rebind PROJECT --reloc ID --to SYMBOL_OR_CONTRIBUTION_ID [--image EXE]
 ```
 
 Binds one relocation to another target and saves it.
@@ -117,6 +117,7 @@ Binds one relocation to another target and saves it.
 - **Target.** A symbol ID, or a contribution ID. A contribution is stored as `anchor:CONTRIBUTION_ID`, and export writes an anchor symbol when one is needed.
 - **Addend.** The intended destination does not change; the command computes the new signed byte addend, with the same core operation that the synthetic writer tests use. One-past and negative addends are valid. The intended destination can differ on purpose from the target observed in the input image.
 - **Unknown anchors.** An anchor whose address is unknown must be resolved before rebinding.
+- **Original.** Give `--image` when the relocation is in a section with a claim. The command says so if it needs the original.
 - **Save.** The command updates one CSV row through the journaled writer, checks for stale project changes and returns a durable change receipt. It does not change provenance or the input observation.
 - **Budget.** An edit that exceeds its file budget fails instead of rewriting several files.
 - **Output.** The relocation ID, the new target, the addend and the change ID.
@@ -145,7 +146,7 @@ Another compiler makes the recorded policies of [replicated definitions](mapping
 ## convert-relocations
 
 ```text
-diffzilla convert-relocations PROJECT [--preview]
+diffzilla convert-relocations PROJECT [--image EXE] [--preview]
 ```
 
 Converts undecided relocations saved by an older version, which every command that writes refuses to work with ([arguments](cli.md#arguments)).
@@ -158,7 +159,7 @@ Converts undecided relocations saved by an older version, which every command th
 | Previously flagged relocation with a missing target | A relocation |
 | Existing relocation without a target | Unchanged |
 
-The command prints these counts, then saves the conversion as one change. `--preview` prints the counts and the plan and writes nothing.
+The command prints these counts, then saves the conversion as one change. `--preview` prints the counts and the plan and writes nothing. Give `--image` when a relocation is in a section with a claim.
 
 ## recover
 
