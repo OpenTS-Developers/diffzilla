@@ -884,26 +884,35 @@ class GuiFailedBuildTests final : public QObject
     void a_quickly_rewritten_object_is_compared_in_the_end()
     {
         guarded([&] {
-            // DIFFZILLA_REWRITE_ROUNDS repeats this for a stress run.
-            const int rounds = std::max(1, qEnvironmentVariableIntValue("DIFFZILLA_REWRITE_ROUNDS"));
+            // Each write arrives while the comparison of the one before it is under way, at another point each time.
+            // While another application has focus, only the open object is compared. DIFFZILLA_REWRITE_ROUNDS repeats
+            // this for a stress run.
+            const int rounds = std::max(24, qEnvironmentVariableIntValue("DIFFZILLA_REWRITE_ROUNDS"));
             Fixture f;
             f.open();
+            const auto restore = qScopeGuard([] { ws::active(); });
+            const auto& project = *f.window->project_page();
+            const auto& page = *f.window->symbol_page();
             // diffzilla can have the object open for a moment, as it can while a compiler writes it.
             const auto rewrite = [&](int changed) {
                 try { f.write(f.object, "Entry", body(changed)); return true; } catch (const std::exception&) { return false; }
             };
             for (int round = 0; round < rounds; ++round) {
+                const bool inactive = round % 2;
+                ws::active(inactive ? Qt::ApplicationInactive : Qt::ApplicationActive);
                 for (int n = 0; n < 6; ++n) {
                     std::error_code busy;
-                    fs::remove(f.object, busy);
-                    QTest::qWait(QRandomGenerator::global()->bounded(20, 330));
+                    if (n % 3 == 2)
+                        fs::remove(f.object, busy);
                     rewrite(n + round % 7);
-                    QTest::qWait(QRandomGenerator::global()->bounded(20, 330));
+                    if (!QTest::qWaitFor([&] { return !Probe::idle(project); }, 1000))
+                        continue;
+                    QTest::qWait((n * 37 + round * 13) % 120);
                 }
                 QTRY_VERIFY_WITH_TIMEOUT(rewrite(9), 5000);
-                QTRY_VERIFY2_WITH_TIMEOUT(Probe::applied_generation(*f.window->symbol_page()) && f.banner().isEmpty() &&
-                                              !f.window->project_page()->comparison_queued_or_running(),
-                                          qPrintable(QString("round %1: %2 %3 | %4").arg(round).arg(f.banner(), Probe::state(*f.window->project_page()), Probe::state(*f.window->symbol_page()))), 20000);
+                QTRY_VERIFY2_WITH_TIMEOUT(Probe::applied_generation(page) && f.banner().isEmpty() && Probe::idle(project) &&
+                                              (inactive || !project.comparison_queued_or_running()),
+                                          qPrintable(QString("round %1: %2 %3 | %4").arg(round).arg(f.banner(), Probe::state(project), Probe::state(page))), 20000);
             }
         });
     }

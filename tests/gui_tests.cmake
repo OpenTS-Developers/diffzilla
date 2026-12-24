@@ -76,7 +76,7 @@ diffzilla_add_qt_test(gui_numbered_pairing JSON)
 diffzilla_add_qt_test(gui_function_diff_view)
 diffzilla_add_qt_test(gui_compare_host)
 diffzilla_add_qt_test(gui_workspace JSON)
-diffzilla_add_qt_test(gui_failed_build JSON TIMEOUT 240)
+diffzilla_add_qt_test(gui_failed_build JSON TIMEOUT 480)
 diffzilla_add_qt_test(gui_workspace_revision JSON SOURCES tests/gui_workspace_revision_tests.cpp tests/gui_reachability.cpp)
 
 add_dependencies(diffzilla_gui_workspace_tests diffzilla_gui_capture)
