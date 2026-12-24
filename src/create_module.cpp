@@ -79,7 +79,8 @@ struct NumberLeft {
     // and the static's name.
     std::string about, static_name;
     // The same for the original's own target, when it is a static that this module does not own. A relocation to it
-    // would stop Export module. unowned: that static, while no module owns it.
+    // stops Export module, or can stop it if no module owns the static yet: another module can refer to it too.
+    // unowned: that static, while no module owns it.
     std::string original_about;
     StableId unowned;
     std::string required_static;
@@ -204,10 +205,10 @@ std::string numbers_note(std::string_view symbol, const std::vector<NumberLeft>&
     }
     if (original_outside.size() == 1)
         note += " In the original, " + (one ? std::string("it") : "the pointer at " + places_text(original_outside)) + " points to " +
-                original_outside[0]->original_about + ", and a relocation to it would stop Export module.";
+                original_outside[0]->original_about + ", and a relocation to it " + (original_outside[0]->unowned.empty() ? "would" : "can") + " stop Export module.";
     else if (!original_outside.empty())
         note += " In the original, the pointers at " + places_text(original_outside) +
-                " point to statics that this module does not own, and relocations to them would stop Export module.";
+                " point to statics that this module does not own, and relocations to them can stop Export module.";
     if (!struck.empty()) {
         if (one) note += " You struck out the relocation there. Restore relocation in the mapper's Possible pointers panel stores it again.";
         else if (struck.size() == 1)
@@ -218,9 +219,9 @@ std::string numbers_note(std::string_view symbol, const std::vector<NumberLeft>&
                     ". Restore relocation in the mapper's Possible pointers panel stores each one again.";
     }
     if (outside.size() == 1)
-        note += " " + subject(outside) + " points to " + outside[0]->about + ", and a relocation to it would stop Export module.";
+        note += " " + subject(outside) + " points to " + outside[0]->about + ", and a relocation to it " + (outside[0]->code == "static-unowned" ? "can" : "would") + " stop Export module.";
     else if (!outside.empty())
-        note += " " + subject(outside) + " point to statics that this module does not own, and relocations to them would stop Export module.";
+        note += " " + subject(outside) + " point to statics that this module does not own, and relocations to them can stop Export module.";
     if (not_ticked.size() == 1)
         note += " " + subject(not_ticked) + " points to " + not_ticked[0]->about + ". " +
                 (not_ticked[0]->store_with.empty() ? "Tick " + not_ticked[0]->static_name + " too to store it."
@@ -1254,7 +1255,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         left.about = std::move(about);
         left.code = symbols.at(e.original_target_id)->contribution_id.empty() ? "static-unowned" : "static-elsewhere";
         left.reason = "The pointer at " + offset_text(e.offset) + " points to " + left.about +
-                      ". A relocation to it would stop Export module, so it is left as a number.";
+                      ". A relocation to it " + (left.code == "static-unowned" ? "can" : "would") + " stop Export module, so it is left as a number.";
     };
     std::map<std::string, ProjectSymbol> planned_absolutes;
     SymbolClaims claimed;
@@ -1526,7 +1527,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                             owners.at(target->second->contribution_id)->module_id != object.module.id)) {
                     const auto& name = target->second->name;
                     if (target->second->contribution_id.empty())
-                        cannot("static-unowned", name + " is a static that no module owns. A relocation to it would stop Export module.");
+                        cannot("static-unowned", name + " is a static that no module owns. A relocation to it can stop Export module.");
                     else {
                         const auto& owner_id = owners.at(target->second->contribution_id)->module_id;
                         const auto owner = module_ids.find(owner_id);
@@ -1848,7 +1849,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                             } else if (!defined.contains(target->second->id)) {
                                 left.about = name + ", a static that no module owns";
                                 number("static-unowned", "The pointer at " + p + " points to " + left.about +
-                                    ". A relocation to it would stop Export module, so it is left as a number.");
+                                    ". A relocation to it can stop Export module, so it is left as a number.");
                             } else if (existing && existing->contribution_id.empty() && existing->state == diffzilla::ReferenceState::Rejected) {
                                 number("struck-out", "You struck out the relocation at " + p + ", so the pointer is left as a number.");
                             } else {

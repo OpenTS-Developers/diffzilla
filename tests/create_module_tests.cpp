@@ -1148,7 +1148,7 @@ void owned_static_targets_follow_the_module() {
             need(check_project(f.editor->draft(),{},&f.image).empty(),"The pointer to the module's static fails Check");
         } else {
             const auto reason=owner=="other"?"_count is a static that module Other owns. A relocation to it would stop Export module."
-                                            :"_count is a static that no module owns. A relocation to it would stop Export module.";
+                                            :"_count is a static that no module owns. A relocation to it can stop Export module.";
             need(row.at("change")=="none" && row.at("selectable")==false && row.at("code")==(owner=="other"?"static-elsewhere":"static-unowned")
                 && row.at("reason")==reason,"A pointer to a static outside the module must not be offered",&row);
             need(d::apply_create_module(*f.editor,f.image,plan),"The other relocations were not added");
@@ -1726,9 +1726,9 @@ void owned_data_same_static_name_in_two_objects() {
         const auto b=review_row(plan,"tb");const auto left=only_number(b);
         const std::string about=owned?"_dup, a static that module B owns":"_dup, a static that no module owns";
         need(proofs(plan,"tb").size()==1 && left.at("offset")==4 && left.at("code")==(owned?"static-elsewhere":"static-unowned")
-            && left.at("reason")=="The pointer at +4 points to "+about+". A relocation to it would stop Export module, so it is left as a number.",
+            && left.at("reason")=="The pointer at +4 points to "+about+". A relocation to it "+(owned?"would":"can")+" stop Export module, so it is left as a number.",
             "A static outside the module was offered or explained wrongly",&left);
-        need(b.at("note")=="1 pointer in _tableB is left as a number. It points to "+about+", and a relocation to it would stop Export module.",
+        need(b.at("note")=="1 pointer in _tableB is left as a number. It points to "+about+", and a relocation to it "+(owned?"would":"can")+" stop Export module.",
             "The note suggests storing a relocation to a static outside the module",&b);
     }
 }
@@ -1753,7 +1753,7 @@ void disagreeing_pointer_to_a_static_outside_the_module() {
         const std::string about=owned?"_old, a static that module B owns":"_old, a static that no module owns";
         need(left.at("offset")==4 && left.at("code")=="disagrees" && left.at("reason")==std::string("The pointer at +4 points to ")+(same_name?"_old+2":"_old")
             +" in the original and to "+(same_name?"_old":"_g")+" in your object, so it is left as a number.","The reason lost the disagreement",&left);
-        need(b.at("note")=="1 pointer in _tableB is left as a number. In the original, it points to "+about+", and a relocation to it would stop Export module.",
+        need(b.at("note")=="1 pointer in _tableB is left as a number. In the original, it points to "+about+", and a relocation to it "+(owned?"would":"can")+" stop Export module.",
             "The note suggests a relocation to the original's static",&b);
         need(plan.preview().dump().find(advice)==std::string::npos,"The review suggests Make relocation for a static outside the module",&plan.preview());
     }
@@ -1765,7 +1765,7 @@ void disagreeing_pointer_to_a_static_outside_the_module() {
         const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
         const auto a=review_row(plan,"ta"),b=review_row(plan,"tb");
         need(a.at("note")=="2 pointers in _tableA are left as numbers: +0, +4. In the original, the pointers at +0, +4 point to statics that this module does not own, "
-            "and relocations to them would stop Export module.","The note on two such pointers is wrong",&a);
+            "and relocations to them can stop Export module.","The note on two such pointers is wrong",&a);
         need(b.at("note").get<std::string>().find(advice)!=std::string::npos,"An external target lost its advice",&b);
     }
     for (bool two : {false, true}) {
