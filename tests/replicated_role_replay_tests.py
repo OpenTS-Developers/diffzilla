@@ -122,6 +122,30 @@ def controls(root,source,driver,pairs,stored):
     c.one("segment-difference",lambda d,p:small(d,p,bytes.fromhex("64a100000000c3"),bytes.fromhex("65a100000000c3")),False,True)
     c.one("internal-call",lambda d,p:small(d,p,bytes.fromhex("e800000000c3"),bytes.fromhex("e800000000c3")),True,True)
     c.one("different-internal-call",lambda d,p:small(d,p,bytes.fromhex("e80000000090c3"),bytes.fromhex("e80100000090c3")),False,True)
+    # Into mov eax,0x4030201.
+    inner=bytes.fromhex("e801000000b801020304c3")
+    c.one("call-into-an-instruction",lambda d,p:small(d,p,inner,inner),True,True)
+    c.one("call-into-another-instruction",lambda d,p:small(d,p,inner,bytes.fromhex("e801000000b801020305c3")),False,True)
+    c.one("call-to-another-byte",lambda d,p:small(d,p,inner,bytes.fromhex("e802000000b801020304c3")),False,True)
+    # Each copy calls itself: with a reference, with one that the mapping rejects, or without any.
+    def self_call(d,p,left,right):
+        wanted={"call-a":left,"call-b":right}
+        table(p,"relocs",lambda rows:rows.__setitem__(slice(None),[r for r in rows if wanted.get(r["id"],"")!="none"]))
+        for side,at in (("a",0x1020),("b",0x1080)):
+            set_row(p,"symbols","init-"+side,size="6");body(d,at,bytes.fromhex("e8fbffffffc3"))
+            if wanted["call-"+side]=="accepted":set_row(p,"relocs","call-"+side,target="init-"+side,observed_target=hex(at),addend="0")
+            if wanted["call-"+side]=="rejected":set_row(p,"relocs","call-"+side,state="rejected",target="",observed_target="",addend="0")
+    for left,right,equal in (("none","none",True),("accepted","none",True),("none","accepted",True),("rejected","none",True),
+                             ("rejected","rejected",True),("rejected","accepted",False),("accepted","rejected",False),("accepted","accepted",None)):
+        c.one("self-call-"+left+"-"+right,lambda d,p,x=left,y=right:self_call(d,p,x,y),equal,True)
+    # A place in reviewed data is no code, so nothing shows that both calls run the same.
+    p=root/"internal-call"/"project"
+    proof=capture(p,p.parent/"original.exe","single",pairs)
+    values=[proof.inputs[i] for i in pairs[0]]
+    assert proof.same(*values,"raw") and proof.same(*values,"canonical")
+    for value in values:
+        value.update(raw=[],canonical=[],ranges=[("data",5,1)]);proof.tokens(value)
+    assert not proof.same(*values,"raw") and not proof.same(*values,"canonical");c.count+=1
     c.one("hle-acquire-prefix",lambda d,p:small(d,p,bytes.fromhex("f2f00100c3"),bytes.fromhex("f00100c3")),False,True)
     # These guards verify decoder details independently of the native score.
     # A complete equality result must never omit vector mask/rounding controls.

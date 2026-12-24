@@ -41,8 +41,8 @@ class RoleComparisons:
             placement = a["storage"]==b["storage"]
             # Code sequences may have different encoding lengths (e.g. jumps).
             geometry = a["storage"]=="code" and b["storage"]=="code" or a["size"]==b["size"]
-            raw_equal = complete and extent and placement and geometry and a["raw"]==b["raw"]
-            equal = complete and extent and placement and geometry and a["canonical"]==b["canonical"]
+            raw_equal = complete and extent and placement and geometry and self.same(a,b,"raw")
+            equal = complete and extent and placement and geometry and self.same(a,b,"canonical")
             self.results.append(dict(home=home,member=member,complete=complete,extent_confirmed=extent,
                                      equal=equal,raw_equal=raw_equal,
                                      problems=list(a["problems"])+list(b["problems"])))
@@ -53,6 +53,29 @@ class RoleComparisons:
         if message not in value["problems"]:
             self.budget.retain(256+4*len(message.encode("utf-8")))
             value["problems"].append(message)
+
+    @staticmethod
+    def same_payload(a,b):
+        # A call into its own function needs no reference. If a copy has none, both have to lead to the same row.
+        own = [p[0]=="own-call" for p in (a,b)]
+        if not any(own):
+            return a==b
+        stored = [p[2] if q else p if p[0]=="symbol" else None for p,q in zip((a,b),own)]
+        if all(stored):
+            return stored[0]==stored[1]
+        if not all(own) or any(stored) and (a[3] or b[3]):
+            return False
+        return a[1] is not None and a[1]==b[1]
+
+    def same(self,a,b,form):
+        left,right = a[form],b[form]
+        if not a["own_calls"] and not b["own_calls"]:
+            return left==right
+        self.budget.step(len(left)+len(right))
+        return len(left)==len(right) and all(
+            x[0]==y[0] and len(x[1])==len(y[1]) and all(
+                p[0]==q[0] and self.same_payload(p[1],q[1]) for p,q in zip(x[1],y[1]))
+            for x,y in zip(left,right))
 
     def literal(self,symbol):
         if not symbol["name"].startswith("__real@"):
@@ -83,7 +106,7 @@ class RoleComparisons:
         node = self.lifecycle.nodes[fact["node"]]
         owner = self.t["contribs"][node["owner"]]
         value = dict(id=identity,start=node["rva"],size=node["size"],extent=node["extent"],
-                     owner=node["owner"],storage=owner["kind"],ranges=[],fields={},
+                     owner=node["owner"],storage=owner["kind"],ranges=[],fields={},rejected=set(),own_calls=False,
                      problems=[],bytes=b"",raw=[],canonical=[])
         self.inputs[identity] = value
         if role["entity_kind"]=="symbol" and not self.literal(self.t["symbols"][role["entity"]]):
@@ -141,6 +164,8 @@ class RoleComparisons:
                     continue
                 offset = at-value["start"]
                 if ref["state"]=="rejected":
+                    value["rejected"].add(offset)
+                    self.budget.retain(64)
                     continue
                 observation = self.observations.get(ref["id"])
                 if observation is None or not observation["consistent"] or observation["contextual"]:
@@ -193,7 +218,7 @@ class RoleComparisons:
         import capstone
         from capstone import x86
         decoder = capstone.Cs(capstone.CS_ARCH_X86,capstone.CS_MODE_32);decoder.detail=True
-        raw = value["bytes"];offset = 0;records = [];boundaries = {}
+        raw = value["bytes"];offset = 0;records = [];boundaries = {};code = {}
         ranges = sorted(value["ranges"],key=lambda r:r[1])
         self.budget.step(len(ranges)*max(1,len(ranges).bit_length()))
         range_index = 0
@@ -255,13 +280,12 @@ class RoleComparisons:
                     if 0x66 in ins.prefix and ins.id!=x86.X86_INS_XBEGIN:
                         destination &= 0xffff
                     local = destination-(self.lifecycle.image.base+value["start"])
-                    # A call without a reference compares by its row like a jump. A stored one compares by its target.
-                    if 0<=local<value["size"] and not (call and ref is not None):
+                    if 0<=local<value["size"]:
                         branch = local
                     if destination<0 or destination>(1<<64)-1:
                         self.issue(value,"Relative destination outside address domain")
                 if branch is not None:
-                    payload = ("call",branch,destination) if call else ("branch",branch)
+                    payload = ("call",branch,ref,field in value["rejected"]) if call else ("branch",branch)
                 elif ref is not None:
                     payload = ("field",ref)
                 elif operand.type==x86.X86_OP_IMM:
@@ -290,6 +314,7 @@ class RoleComparisons:
                     length = 2 if opcode==0xc5 else 4 if opcode==0x62 else 3
                     need(prefix+length<=len(encoded),"complete vector encoding prefix")
                     vector = encoded[prefix:prefix+length]
+            code[offset] = (len(records),encoded,any(at in value["fields"] for at in range(offset,offset+ins.size)))
             controls = (ins.sse_cc,ins.xop_cc,ins.avx_cc,ins.avx_sae,ins.avx_rm,vector)
             records.append((("instruction",ins.id,ins.mnemonic,tuple(ins.prefix),ins.addr_size,controls),operands))
             self.budget.retain(4096+512*len(operands))
@@ -307,8 +332,18 @@ class RoleComparisons:
                 if payload[0]=="field":
                     left,right = self.symbol(payload[1],False),self.symbol(payload[1],True)
                 elif payload[0]=="call":
-                    row = boundaries.get(payload[1])
-                    left = right = ("number",payload[2]) if row is None else ("branch-row",row)
+                    _,at,ref,rejected = payload
+                    value["own_calls"] = True
+                    place = (code[at][0],0,b"") if at in code else None
+                    if place is None:
+                        # The middle of an instruction is the same place if its bytes are the same and the link fills in none.
+                        for back in range(1,min(15,at+1)):
+                            if at-back in code:
+                                row,encoded,linked = code[at-back]
+                                if back<len(encoded) and not linked:
+                                    place = (row,back,encoded)
+                                break
+                    left,right = [("own-call",place,ref and self.symbol(ref,form),rejected) for form in (False,True)]
                 elif payload[0]=="branch":
                     at = payload[1]
                     if at not in boundaries or any(a<=at<a+n for k,a,n in ranges):
