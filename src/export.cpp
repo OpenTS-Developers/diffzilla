@@ -249,6 +249,31 @@ std::unordered_map<std::string_view, std::string> table_relocation_problems(cons
     return problems;
 }
 
+// An object can only refer to a static that it doesn't have as an external symbol. The mapping still has it as a static.
+std::string statics_without_a_module(const Project& project, const ExportSummary& summary)
+{
+    std::unordered_map<std::string_view, std::string_view> names;
+    for (const auto& s : project.symbols)
+        if (s.binding == SymbolBinding::Local && s.contribution_id.empty() && !s.absolute_value) names.emplace(s.id, s.name);
+    if (names.empty()) return {};
+    std::unordered_set<std::string_view> modules, allocations;
+    for (const auto& unit : summary.units) if (unit.status == ExportStatus::Exported) modules.insert(unit.module_id);
+    for (const auto& c : project.contributions) if (modules.contains(c.module_id)) allocations.insert(c.id);
+    std::set<std::string_view> used;
+    for (const auto& r : project.references)
+        if (r.state == ReferenceState::Accepted && allocations.contains(r.contribution_id))
+            if (const auto name = names.find(r.target_id); name != names.end()) used.insert(name->second);
+    if (used.empty()) return {};
+    std::string list;
+    std::size_t shown = 0;
+    for (const auto name : used) {
+        if (++shown > 3) { list += " and " + std::to_string(used.size() - 3) + " more"; break; }
+        list += (list.empty() ? "" : ", ") + std::string(name);
+    }
+    return (used.size() == 1 ? "1 static has no module in the mapping, so the exported object refers to it as an external symbol: "
+                             : std::to_string(used.size()) + " statics have no module in the mapping, so the exported objects refer to them as external symbols: ") + list;
+}
+
 ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_image, std::vector<Selection> selection,
                       bool whole_project, const std::filesystem::path& directory, const NativeTaskControl* control, const ExportOptions& options, const ExportAdmission& admission)
 {
@@ -863,6 +888,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     if (replicas)
         detail::task_progress(control, "replicated-source-ready", 1, 1);
     if (!replica_note.empty()) summary.notes.push_back(replica_note);
+    if (const auto note = statics_without_a_module(project, summary); !note.empty()) summary.notes.push_back(note);
     if (context && context->post_link)
         detail::task_progress(control, "post-link-patches-owned", context->post_link->records().size(),
                               context->post_link->records().size());

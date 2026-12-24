@@ -274,6 +274,8 @@ void a_static_without_a_module_is_exported_as_an_undefined_symbol()
     const auto object = diff::parse_coff(read_binary(temporary.path / "one-out" / "objects" / "alpha.obj"));
     const auto data = std::ranges::find(object.symbols(), "_data", [](const auto& symbol) { return symbol.name; });
     require(data != object.symbols().end() && !data->section && data->storage_class == 2, "the static is not an undefined external symbol");
+    require(one.notes == std::vector<std::string>{"1 static has no module in the mapping, so the exported object refers to it as an external symbol: _data"},
+            "the export does not say that a static became external");
     // With two modules it is the static of neither or one of them, and nothing shows which.
     project.references[1].state = ReferenceState::Accepted;
     rejects([&] { (void)export_module(published(project, temporary.path / "two"), image, "alpha", temporary.path / "two-out"); }, "external-local-symbol");
