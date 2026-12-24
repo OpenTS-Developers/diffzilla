@@ -193,7 +193,7 @@ When the last running build in the desktop app exits, each page reads the build 
 | Mapper match scores | Not refreshed by a build. A refresh that was requested during the build starts when the build exits. | The refresh waits. |
 
 - **Object not changed.** After a successful build of the open object, when its object file did not change, the status reads **Build succeeded, but** *file* **in** *folder* **did not change. Check the Objects folder in Settings.**
-- **Failed build.** The build panel is shown. Until a new comparison replaces them, the workspace labels the scores it had before the build with **These scores are from before the failed build.** A failed build's partial outputs are marked stale with their read error.
+- **Failed build.** The build panel is shown. Until a new comparison replaces them, the workspace labels the scores it had before the build with **These scores are from before the failed build.** An object that the failed build deleted or left partly written shows its last comparison, marked out of date, with the reason.
 - **Source-change builds** follow the same rules. The build starts while the editor is the active application, and the pages read its outputs when diffzilla is active again.
 - **Options.** [When results refresh](comparison-workspace.md#when-results-refresh) lists the refresh options and their defaults.
 

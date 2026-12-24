@@ -133,7 +133,11 @@ While a comparison runs, the Symbol page still shows the last one and says when 
 
 A refresh leaves the symbol list and the instructions where you were: the row at the top stays at the top, and the selected instruction stays selected. Only a function you open starts at its first difference. The rows of the Object page stay in place the same way.
 
-A rebuild can move a function within its object. The Symbol page then finds it again by name, so it stays open. While the build is still writing the object, the page says it is waiting for the build to finish, not that the function is gone.
+A rebuild can move a function within its object. The Symbol page then finds it again by name, so it stays open. If your object no longer has the function, the page lists the symbols it can pair with instead.
+
+A failed build often deletes the object. The Symbol page then goes on showing the last diff, at the same row, and the banner says that the diff is from before the build. The same happens when the build is cancelled, or when the object is deleted, still being written or unreadable. Until the object can be read again, you cannot change the mapping from the old diff. The next good build updates the diff in place.
+
+The tree, the Object page and the Project page also show the last scores of a missing object, marked out of date. Click the open function on the Object page to go back to its diff. When you delete an object on purpose, press **F5** on the Project page to remove it from the scores. The open object, and objects missing after a failed build, are not removed.
 
 A locked, partial or unsupported object leaves the previous comparison in place, marked stale, with the error shown.
 

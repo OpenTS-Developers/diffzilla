@@ -64,6 +64,11 @@
   - A module owns the symbol, and your object is certainly not that module's: a function without a module now differs in an image report. The row says what to check. Inline functions and statics that the linker can fold still match, with a note in **View > Details**.
 
   Give the symbol and the functions that use it their modules to settle it. **Create module** still offers these functions, and offers the static with them when only functions of that object lead to it and its contents match. A comparison of one symbol, a project report and an image report without all objects can't check your other objects, and **View > Details** says so. A comparison with a package can't check it either.
+- A failed or cancelled build no longer closes the open function when the build deleted its object. The page goes on showing the last diff at the same row, and the banner says that the diff is from before the build. The next good build updates the diff in place.
+- The same applies when an object is deleted without a build, is still being written, or cannot be read. The Project page, the Object page and the tree go on showing the object's last scores, marked out of date.
+- The list of symbols to pair with now opens only when your object was read whole and does not have the function.
+- Rebuilding a library no longer closes the open function of that library.
+- The message that an object is gone disappears when the object is back.
 
 ## 0.4.4
 
