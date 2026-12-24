@@ -2,6 +2,7 @@
 #include "diff_image_mode.hpp"
 #include "json.hpp"
 #include "named_index.hpp"
+#include <span>
 namespace diffzilla::diff
 {
 std::uint64_t image_missing_extent_work() noexcept;
@@ -60,6 +61,17 @@ inline void add_image_figures(const ProjectReadView &model, const PeImage &image
                       std::function<const detail::NamedSymbolIndex &()>([&]() -> const auto & { return names; }), rows,
                       inputs, summary, excluded, previous, control);
 }
+// A row of an object this comparison could not read, from the last comparison that could.
+struct RetainedRow {
+    // How the comparison counted the symbol when no object it read defines it.
+    struct Absent { ModuleOrigin origin = ModuleOrigin::Object; bool code = false; std::uint64_t bytes = 0; };
+    nlohmann::json row;
+    ModuleOrigin origin = ModuleOrigin::Object; // The origin of the row's object.
+    bool counted = false;                       // False for a second copy of a symbol, which only adds to the state counts.
+    std::optional<Absent> absent;
+};
+// Adds the rows to the project totals of `summary`, in place of what the comparison counted for their symbols.
+void add_retained_rows(nlohmann::json& summary, std::span<const RetainedRow>);
 void add_workspace_lists(const ProjectReadView&,nlohmann::json&,const NativeTaskControl* = nullptr);
 std::string image_figures_text(const nlohmann::json &summary);
 } // namespace diffzilla::diff

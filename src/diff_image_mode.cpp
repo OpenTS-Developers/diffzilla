@@ -5703,7 +5703,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         excluded,control,&order_positions,order_model);
     finish_detail("detail object order");
     const bool figures_project_wide = !options.focus_object && !options.rebuilt_object &&
-        !captured_inputs->selected_only && captured_inputs->writing.empty();
+        !captured_inputs->selected_only &&
+        // An object that is missing defines nothing, so the figures still cover the project.
+        std::ranges::all_of(captured_inputs->writing, [](const auto& pending) { return pending.value("missing", false); });
     std::shared_ptr<const ImageFiguresModelData> figures_model;
     if (same_exclusions && finish_previous.figures && (finish_previous.figures_import_slots || !figures_project_wide)) {
         figures_model = finish_previous.figures;
@@ -5764,7 +5766,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     Json unused_object_decisions = Json::array();
     Json decision_history = Json::array();
     if (!model.diff_configuration().pairs().empty() || !model.diff_configuration().masks().empty()) {
-        const bool complete = !options.focus_object && !options.refresh_input && summary.at("not_in_any_object").at("complete").get<bool>();
+        const bool complete = !options.focus_object && !options.refresh_input && captured_inputs->writing.empty() && summary.at("not_in_any_object").at("complete").get<bool>();
         const bool masks_enabled = masking.at("enabled").get<bool>();
         std::set<std::string> examined, paired;
         for (const auto& input : inputs) {

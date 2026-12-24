@@ -984,6 +984,117 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
     summary["no_pair_comdats"] = no_pair_comdats;
     summary["no_pair_unreferenced"] = no_pair_unreferenced;
 }
+namespace {
+Figures unpack(const Json& packed)
+{
+    Figures f;
+    const auto& measured = packed.at("measured");
+    f.code.functions = measured.at("functions");
+    f.code.functions_full = measured.at("functions_at_100");
+    f.code.confirmed = measured.at("confirmed");
+    f.code.not_settled = measured.at("not_settled");
+    f.code.bytes_match = measured.at("bytes_match");
+    f.code.differing = measured.at("differing");
+    f.code.unscored = measured.at("unscored");
+    f.code.code_bytes = measured.at("code_bytes");
+    f.code.exact_bytes = measured.at("exact_code_bytes");
+    if (const auto& percent = measured.at("match_percent"); percent.is_number())
+        f.code.matched_bytes = percent.get<double>() * static_cast<double>(f.code.code_bytes) / 100;
+    const auto& data = packed.at("measured_data");
+    f.data.bytes = data.at("bytes");
+    f.data.equal = data.at("equal_bytes");
+    f.data.symbols = data.at("symbols");
+    f.data.exact = data.at("exact");
+    // The project totals have no counts of their own.
+    if (const auto counts = packed.find("counts"); counts != packed.end()) {
+        f.paired = counts->at("paired");
+        f.comdat = counts->at("comdat");
+        f.out_of_order = counts->at("out_of_order");
+    }
+    const auto& no_pair = packed.at("no_pair");
+    f.no_pair_functions = no_pair.at("functions");
+    f.no_pair_data = no_pair.at("data");
+    f.marked = no_pair.at("marked_not_in_original");
+    if (const auto first = packed.find("first_original_rva"); first != packed.end() && first->is_number())
+        f.first = first->get<std::uint32_t>();
+    f.closest = packed.at("closest_to_done").get<std::vector<Json>>();
+    return f;
+}
+template <class Value> void take(Value& from, std::uint64_t amount)
+{
+    from = from > static_cast<Value>(amount) ? from - static_cast<Value>(amount) : Value{};
+}
+}
+void add_retained_rows(Json& summary, std::span<const RetainedRow> retained)
+{
+    const auto block = [](ModuleOrigin origin) {
+        return origin == ModuleOrigin::Object ? 0u : origin == ModuleOrigin::Library ? 1u : 2u;
+    };
+    // Whether the comparison read every object, so that a symbol with no object counts as 0% and not as unscored.
+    const bool complete = summary.at("not_in_any_object").value("complete", false);
+    std::array totals{unpack(summary), unpack(summary.at("libraries")), unpack(summary.at("made_by_the_linker"))};
+    for (std::size_t n = 1; n < totals.size(); ++n)
+        totals[n].has_compared_code = summary.at(n == 1 ? "libraries" : "made_by_the_linker").value("has_compared_code", false);
+    const auto tally = [](Json& counts, std::string state) {
+        std::ranges::replace(state, '-', '_');
+        counts[state] = counts.value(state, std::size_t{0}) + 1;
+    };
+    for (const auto& [row, origin, counted, absent] : retained) {
+        const auto code = string_field(row, "display_kind").empty() ? string_field(row, "kind") == "code"
+                                                                      : string_field(row, "display_kind") == "code";
+        const auto state = string_field(row, "state");
+        auto& total = totals[block(origin)];
+        if (row.value("own", false)) {
+            ++total.marked;
+            continue;
+        }
+        if (absent) {
+            auto& was = totals[block(absent->origin)];
+            if (absent->code) {
+                take(was.code.functions, 1);
+                take(was.code.code_bytes, absent->bytes);
+                take(complete ? was.code.differing : was.code.unscored, 1);
+            } else {
+                take(was.data.symbols, 1);
+                take(was.data.bytes, absent->bytes);
+            }
+            if (!complete) take(was.paired, 1);
+        }
+        if (row.value("comdat_representative", true)) {
+            tally(summary, state);
+            if (const auto effective = string_field(row, "effective_state"); !effective.empty())
+                tally(summary["effective_states"], effective);
+            constexpr std::array compared{"matched", "differing", "incomplete", "extent-unconfirmed", "bytes-match", "placement-only"};
+            if (std::ranges::find(compared, state) != compared.end())
+                tally(summary, "paired");
+        }
+        if (state == "unpaired") {
+            ++(code ? total.no_pair_functions : total.no_pair_data);
+            if (block(origin) == 0) {
+                if (row.value("comdat", false)) tally(summary, "no_pair_comdats");
+                if (!row.value("referenced_in_objects", false)) tally(summary, "no_pair_unreferenced");
+            }
+            continue;
+        }
+        if (!counted || row.value("initializer_slot", false)) continue;
+        const auto length = row.find("target_bytes");
+        const auto bytes = length != row.end() && length->is_number_integer() ? length->get<std::uint64_t>()
+                           : absent ? absent->bytes : std::uint64_t{0};
+        const auto rva = row.find("original_rva");
+        if (const auto match = score(row); match && *match < 100) tally(summary, "below_full");
+        total.has_compared_code |= code;
+        add(total, row, bytes, rva != row.end() && rva->is_number_integer() ? std::optional(rva->get<std::uint32_t>()) : std::nullopt, code);
+    }
+    const auto project = pack(totals[0]);
+    for (const auto* key : {"measured", "may_change", "measured_data", "closest_to_done"})
+        summary[key] = project.at(key);
+    summary["data"] = {{"target_bytes", totals[0].data.bytes}, {"strict_percent", totals[0].data.json().at("percent")}};
+    summary["no_pair"].update(project.at("no_pair"));
+    summary["libraries"].update(pack(totals[1]));
+    summary["libraries"]["has_compared_code"] = totals[1].has_compared_code;
+    summary["made_by_the_linker"].update(pack(totals[2]));
+    summary["made_by_the_linker"]["has_compared_code"] = totals[2].has_compared_code;
+}
 void add_workspace_lists(const ProjectReadView& model,Json& document,const NativeTaskControl* control)
 {
     const auto resolved_settings=resolved_object_settings(model.diff_configuration(),model);
