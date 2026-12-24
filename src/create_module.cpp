@@ -1925,6 +1925,13 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     r.observed_target=Rva{static_cast<std::uint32_t>(observed-image.image_base())};
                 }
                 if(field.state==ReferenceState::Observed) refuse(input,s.object_name,"has a data field that is not yet a relocation","Review its data relocations and compare again");
+                // The comparison gives an address without a name as an offset from the symbol before it. If that is a static
+                // of another module, the code doesn't refer to it, so the relocation has no target yet, as after a scan.
+                if(const auto target=symbols.find(r.target_id);s.code && target!=symbols.end() && target->second->binding==SymbolBinding::Local
+                    && target->second->rva && r.observed_target && *r.observed_target!=*target->second->rva && !fields.contains(r.source.value)) {
+                    const auto owner=owners.find(target->second->contribution_id);
+                    if(owner!=owners.end() ? owner->second->module_id!=object.module.id : !defined.contains(target->second->id)) {r.target_id.clear();r.addend=0;}
+                }
                 if(const auto old=fields.find(r.source.value);old!=fields.end()) {
                     if(old->second.size()!=1) refuse(input,s.object_name,"has several relocations at one address","Review its relocations and compare again");
                     const auto& existing=*old->second[0];

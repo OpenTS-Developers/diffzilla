@@ -11,6 +11,7 @@
 #include "diffzilla/changes.hpp"
 #include "diffzilla/fold.hpp"
 #include "diffzilla/export.hpp"
+#include "diffzilla/scan.hpp"
 #include "diff_replica_fixture.hpp"
 #include "diff_emission_fixture.hpp"
 #include "diff_replicated_review.hpp"
@@ -1156,6 +1157,23 @@ void owned_static_targets_follow_the_module() {
                 "Check reports a relocation to a static outside its module");
         }
     }
+}
+// _h reads 0x3100, which has no name and is in the range that the mapping gives to a static of another module.
+void code_after_another_modules_static_gets_no_target() {
+    Fixture f;
+    std::erase_if(f.original.project.symbols,[](const auto& s){return s.id=="q";});
+    f.original.project.modules.push_back({"other","Other","other.obj"});
+    f.original.project.contributions.push_back({"counter","other",f.original.project.sections.back().id,Rva{0x30f0},0x20,SectionKind::Data,1});
+    f.original.data("count","_count",0x30f0,0x20,SymbolBinding::Local);f.original.symbol("count").contribution_id="counter";
+    f.write();f.open();
+    const auto before=f.compare();const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
+    need(d::apply_create_module(*f.editor,f.image,plan),"The module was not added");
+    // A scan looks for the target again, and must not find the static either.
+    f.editor->apply("Scan",[&](Project& p){for(const auto& m:std::vector(p.modules)) if(m.id!="other") (void)scan_references(p,f.image,{m.id});});
+    const auto* stored=reference_at(f.editor->draft(),0x1026);
+    need(stored && stored->target_id.empty() && stored->observed_target==Rva{0x3100},"The relocation to an address without a name got the static of another module as its target");
+    need(std::ranges::none_of(check_project(f.editor->draft(),{},&f.image),[](const auto& d){return d.code=="external-local-symbol";}),
+        "Check reports a relocation to a static outside its module");
 }
 void owned_data_of_another_module_is_not_offered() {
     Fixture f;owned_tables(f);
@@ -3347,6 +3365,7 @@ int main(int argc,char** argv) {return diffzilla::test::run(argc,argv,{
         {"original_place_without_a_name_shows_its_address",original_place_without_a_name_shows_its_address},
         {"section_target_that_agrees_is_a_number",section_target_that_agrees_is_a_number},
         {"changed_object_rows_have_no_numbers",changed_object_rows_have_no_numbers},
+    {"code_after_another_modules_static_gets_no_target",code_after_another_modules_static_gets_no_target},
     {"pointer_to_another_modules_static_is_a_number",pointer_to_another_modules_static_is_a_number},
     {"pointer_to_an_unowned_static_follows_the_selection",pointer_to_an_unowned_static_follows_the_selection},
     {"a_number_waiting_for_a_static_records_the_static",a_number_waiting_for_a_static_records_the_static},

@@ -177,6 +177,7 @@ create_module.absolute_object_keys_ignore_windows_case	*	core
 create_module.binding_and_competition_stay_the_same	*	core
 create_module.borrowed_extent_does_not_change_other_objects	*	core
 create_module.changed_object_rows_have_no_numbers	*	core
+create_module.code_after_another_modules_static_gets_no_target	*	core
 create_module.code_fields_keep_todays_behaviour	*	core
 create_module.copied_capture_inputs_are_charged	*	core
 create_module.count_only_preview_runs_no_score_trial	*	core

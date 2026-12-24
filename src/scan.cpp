@@ -399,6 +399,13 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
         for (const auto& row : table.rows)
             if (row.size() > 1 && row[1] == "Create module" && row[0].starts_with("create-source-")) create_sources.insert(row[0]);
     }
+    std::unordered_map<std::string_view, std::string_view> allocation_modules, static_modules;
+    if (!create_sources.empty()) {
+        for (const auto& allocation : draft.contributions) allocation_modules.emplace(allocation.id, allocation.module_id);
+        for (const auto& symbol : draft.symbols)
+            if (const auto owner = allocation_modules.find(symbol.contribution_id); symbol.binding == SymbolBinding::Local && owner != allocation_modules.end())
+                static_modules.emplace(symbol.id, owner->second);
+    }
     const auto from_create_module = [&](const ProjectReference& reference) {
         return create_sources.contains(std::string_view(reference.provenance).substr(0, reference.provenance.find(':')));
     };
@@ -484,7 +491,12 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
                               + " differs from what the analyzer now proposes");
                 continue;
             }
-            const auto binding = binding_for(candidate);
+            auto binding = binding_for(candidate);
+            // Create module stored no target for an address behind the start of another module's static.
+            if (binding && binding->addend != 0 && from_create_module(reference)) {
+                const auto target = static_modules.find(binding->target_id);
+                if (target != static_modules.end() && target->second != allocation_modules.at(reference.contribution_id)) binding.reset();
+            }
             if (same_field && reference.target_id == (binding ? binding->target_id : StableId{})
                 && reference.addend == (binding ? binding->addend : 0)) { ++summary.unchanged; continue; }
             reference.kind = candidate.kind;
