@@ -7,6 +7,7 @@
 #include <array>
 #include <iterator>
 #include <map>
+#include <ranges>
 #include <set>
 
 namespace diffzilla::detail
@@ -19,12 +20,14 @@ const CodeAddress* address_at(const LeadCode& code, std::uint64_t offset)
     const auto at = std::ranges::lower_bound(code.addresses, offset, {}, &CodeAddress::offset);
     return at != code.addresses.end() && at->offset == offset ? &*at : nullptr;
 }
-// An address field that can be a slot: it leads to code here.
-const CodeAddress* slot_at(const LeadCode& code, std::uint64_t offset)
+// An address field that leads to a place here.
+const CodeAddress* local_at(const LeadCode& code, std::uint64_t offset)
 {
     const auto* field = address_at(code, offset);
     return field && !field->relative && field->target ? field : nullptr;
 }
+// An address field that can be a slot: it leads to code here.
+const CodeAddress* slot_at(const LeadCode& code, std::uint64_t offset) { return local_at(code, offset); }
 bool named(const LeadCode& code, std::uint32_t offset) { return std::ranges::binary_search(code.names, offset); }
 
 // `2E FF /4` with a 32-bit displacement that is an address here. The walk decides whether code reaches it.
@@ -41,7 +44,7 @@ std::vector<TableJump> table_jumps(const LeadCode& code)
             sites.push_back({at - 3, *field.target}); // [register+table]
     }
     const auto searches = dword_search_jumps(code.bytes, [&](std::uint32_t at) {
-        const auto* field = slot_at(code, at);
+        const auto* field = local_at(code, at);
         return field ? field->target : std::nullopt;
     });
     sites.insert(sites.end(), searches.begin(), searches.end());
@@ -115,8 +118,8 @@ public:
                 && !decoded_in(piece.begin, piece.end) && !entered(piece)) {
                 bool own = true;
                 for (auto at = table; at < piece.end && own; at += 4) {
-                    const auto slot = *slot_at(code_, at)->target;
-                    own = slot >= entry_ && slot < limit;
+                    const auto slot = slot_at(code_, at)->target;
+                    own = slot && *slot >= entry_ && *slot < limit;
                 }
                 if (own) result.emplace(table, piece.begin < table);
             }
@@ -127,7 +130,7 @@ private:
     // One table with the list of values in front of it, if its jump depends on a search.
     struct Piece {
         std::uint32_t begin = 0, end = 0;
-        std::uint32_t search = 0, jump = 0; // The first and the last instruction of the search.
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> searches; // The first and the last instruction of each.
         std::string problem;
     };
     void fail(std::string reason)
@@ -156,16 +159,18 @@ private:
     {
         const auto next = heads_.lower_bound(at);
         CodeStep result;
-        if (destinations_.contains(at) || next == heads_.begin() || std::prev(next)->first + std::prev(next)->second != at
+        if (destinations_.contains(at) || named(code_, at) || next == heads_.begin() || std::prev(next)->first + std::prev(next)->second != at
             || !decode(std::prev(next)->first, result))
             return {};
         return result;
     }
-    // Whether something leads behind the first instruction of the search that the table depends on.
+    // Whether something leads behind the first instruction of a search that the table depends on.
     bool entered(const Piece& piece) const
     {
-        const auto next = destinations_.upper_bound(piece.search);
-        return piece.search != piece.jump && next != destinations_.end() && *next <= piece.jump;
+        return std::ranges::any_of(piece.searches, [&](const auto& search) {
+            const auto next = destinations_.upper_bound(search.first);
+            return next != destinations_.end() && *next <= search.second;
+        });
     }
     // Whether [begin, end) shares bytes with an instruction the walk has read.
     bool decoded_in(std::uint32_t begin, std::uint32_t end) const
@@ -207,7 +212,7 @@ private:
             const auto category = ins.decoded.meta.category;
             if (ins.decoded.mnemonic == ZYDIS_MNEMONIC_SCASB || ins.decoded.mnemonic == ZYDIS_MNEMONIC_SCASW
                 || ins.decoded.mnemonic == ZYDIS_MNEMONIC_SCASD)
-                searches_ |= (ins.decoded.attributes & ZYDIS_ATTRIB_HAS_REPNE) != 0;
+                searches_ = true;
             backwards_ |= ins.decoded.mnemonic == ZYDIS_MNEMONIC_STD;
             const bool jump = category == ZYDIS_CATEGORY_UNCOND_BR;
             if (jump || category == ZYDIS_CATEGORY_COND_BR) {
@@ -239,31 +244,46 @@ private:
         const bool plain = memory.base != ZYDIS_REGISTER_NONE && memory.index == ZYDIS_REGISTER_NONE;
         if (memory.segment != ZYDIS_REGISTER_CS || !(scaled || plain)) return;
         const auto target = [&](std::uint32_t at) {
-            const auto* field = slot_at(code_, at);
+            const auto* field = local_at(code_, at);
             return field ? field->target : std::nullopt;
         };
         const auto search = value_search(ins, [&](std::uint32_t at) { return before(at); },
-                                         [&](std::uint32_t at, std::uint32_t) { return target(at); });
+                                         [&](std::uint32_t at, std::uint32_t) { return SearchField{!address_at(code_, at), target(at)}; });
         const bool proven = search && search->problem.empty();
         if (search && !proven) uncertain_.emplace(ins.start, search->problem);
         const auto found = proven ? std::optional(search->table)
             : ins.decoded.raw.disp.size == 32 ? target(ins.start + ins.decoded.raw.disp.offset) : std::nullopt;
-        if (!found || !read_.insert(*found).second) return;
+        if (!found) return;
         const auto table = *found;
-        std::vector<std::uint32_t> slots;
+        if (!read_.insert(table).second) {
+            // Another jump through the same table: if it searches too, it has to search the same values.
+            const auto read = pieces_.find(table);
+            if (read == pieces_.end() || !search || !read->second.problem.empty()) return;
+            auto& piece = read->second;
+            if (proven && piece.begin == search->list && (piece.end - table) / 4 == search->slots) {
+                piece.searches.emplace_back(search->first, ins.start);
+                return;
+            }
+            piece.problem = proven ? "two jumps through it do not search the same list of values" : search->problem;
+            uncertain_.emplace(ins.start, piece.problem);
+            return;
+        }
+        std::vector<std::uint32_t> slots; // Those that lead to code here.
+        std::uint32_t count = 0;
         auto end = table;
-        for (; end != entry_ && (end == table || !named(code_, end)) && !(proven && slots.size() == search->slots); end += 4) {
+        for (; end != entry_ && (end == table || !named(code_, end)) && !(proven && count == search->slots); end += 4) {
             const auto* slot = slot_at(code_, end);
             if (!slot) break;
             if (!step()) return;
-            slots.push_back(*slot->target);
+            ++count;
+            if (slot->target) slots.push_back(*slot->target);
         }
-        if (slots.empty()) return;
-        Piece piece{table, end, ins.start, ins.start, search ? search->problem : std::string{}};
+        if (!count) return;
+        Piece piece{table, end, {}, search ? search->problem : std::string{}};
         if (proven) {
             piece.begin = search->list;
-            piece.search = search->first;
-            piece.problem = list_problem(*search, slots.size());
+            piece.searches.emplace_back(search->first, ins.start);
+            piece.problem = list_problem(*search, count);
             if (!piece.problem.empty()) uncertain_.emplace(ins.start, piece.problem);
         }
         pieces_.emplace(table, std::move(piece));
@@ -286,7 +306,8 @@ private:
         std::set<std::uint32_t> starts;
         for (bool more = true; more;) {
             more = false;
-            for (const auto& [table, piece] : pieces_) {
+            // The last table comes first, so that a chain takes one pass.
+            for (const auto& [table, piece] : std::views::reverse(pieces_)) {
                 if (table >= entry_ || tables_.contains(table)) continue;
                 const bool last = piece.end == entry_ || entry_fill(code_, piece.end, entry_);
                 if (!last && !starts.contains(piece.end)) continue;
@@ -379,24 +400,30 @@ void TableLeads::index_unproven()
 
 std::vector<TableJump> dword_search_jumps(std::span<const std::byte> bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& address)
 {
-    constexpr std::uint32_t reach = 64; // From the jump back to the `mov` with the address of the list.
+    constexpr std::uint32_t reach = 64;    // From the search back to the `mov` with the address of the list.
+    constexpr std::uint32_t distance = 16; // From the jump back to the search.
     std::vector<TableJump> result;
-    const auto byte = [&](std::size_t at) { return at < bytes.size() ? std::to_integer<unsigned>(bytes[at]) : 0u; };
-    for (std::size_t at = 0; at + 6 <= bytes.size(); ++at) {
-        if (byte(at) != 0xf2 || byte(at + 1) != 0xaf) continue;
-        const auto jump = static_cast<std::uint32_t>(at + 2 + (byte(at + 2) == 0x07)); // Over `pop es`.
+    const auto byte = [&](std::size_t at) { return std::to_integer<unsigned>(bytes[at]); };
+    for (std::uint32_t jump = 1; std::uint64_t{jump} + 4 <= bytes.size(); ++jump) {
+        if (byte(jump) != 0x2e || byte(jump + 1) != 0xff) continue;
         const auto form = byte(jump + 2);
         const auto length = form == 0x67 ? 4u : form == 0xa7 ? 7u : 0u;
-        if (byte(jump) != 0x2e || byte(jump + 1) != 0xff || !length || jump + length > bytes.size()) continue;
+        if (!length || std::uint64_t{jump} + length > bytes.size()) continue;
         std::uint32_t displacement = 0;
         for (unsigned n = 3; n < length; ++n) displacement |= byte(jump + n) << (8 * (n - 3));
         if (length == 7 && address(jump + 3)) continue; // This one has the address of its table.
+        auto scan = jump - 1;
+        const auto first = jump > distance ? jump - distance : 0;
+        while (scan > first && byte(scan) != 0xaf) --scan;
+        if (byte(scan) != 0xaf) continue;
+        const auto after = scan + 1;
+        const bool search = scan && byte(scan - 1) == 0xf2 && (after == jump || (after + 1 == jump && byte(after) == 0x07)); // Over `pop es`.
         auto table = std::uint64_t{jump};
-        for (auto field = static_cast<std::uint32_t>(at); field-- > 1 && field + reach > at && table == jump;)
+        for (auto field = scan; field-- > 1 && field + reach > scan && table == jump;)
             if (byte(field - 1) == 0xbf)
                 if (const auto list = address(field); list && std::uint64_t{*list} + displacement + 4 < bytes.size())
                     table = std::uint64_t{*list} + displacement + 4;
-        result.push_back({jump, static_cast<std::uint32_t>(table)});
+        if (search || table != jump) result.push_back({jump, static_cast<std::uint32_t>(table)});
     }
     return result;
 }

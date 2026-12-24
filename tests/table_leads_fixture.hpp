@@ -20,6 +20,7 @@ struct LeadCodeFixture {
     std::map<std::uint32_t, std::uint32_t> fields;   // Offsets of address fields, and the RVAs they lead to.
     std::map<std::string, std::uint32_t> functions;  // Names and offsets.
     std::vector<std::byte> constant_bytes;           // From RVA 0x2080, at most 0x80. Segment CONST of the object.
+    std::map<std::uint32_t, std::string> numbers;    // Address fields that lead to a name for a number in the object.
     std::map<std::uint32_t, std::uint32_t> constant_fields; // As `fields`, from the start of the constants.
 
     std::uint32_t size() const { return static_cast<std::uint32_t>(bytes.size()); }
@@ -169,15 +170,31 @@ struct LeadCodeFixture {
             for (const auto value : {offset & 255, offset >> 8, 0u}) publics.push_back(value);
         }
         record(0x90, publics);
-        record(0x90, {1, 2, 6, '_', 'v', 'a', 'l', 'u', 'e', 0, 0, 0});
+        if (std::ranges::none_of(numbers, [](const auto& row) { return row.second == "_value"; }))
+            record(0x90, {1, 2, 6, '_', 'v', 'a', 'l', 'u', 'e', 0, 0, 0});
+        std::map<std::string, unsigned> externals;
+        for (const auto& [field, number] : numbers) {
+            if (!externals.emplace(number, static_cast<unsigned>(externals.size() + 1)).second) continue;
+            std::vector<unsigned> external, absolute{0, 0, 0, 0};
+            text_field(external, number);
+            text_field(absolute, number);
+            external.push_back(0);
+            for (const auto shift : {0u, 8u, 16u, 24u}) absolute.push_back((base + fields.at(field)) >> shift & 255);
+            absolute.push_back(0);
+            record(0x8c, external);
+            record(0x91, absolute);
+        }
         const auto segment_of = [](std::uint32_t target) { return target >= data ? 2u : target >= constants ? 3u : 1u; };
         const auto add_contents = [&](std::vector<std::byte> image_free, const std::map<std::uint32_t, std::uint32_t>& links) {
             for (const auto& [field, target] : links)
-                put32(image_free, field, target - (target >= data ? data : target >= constants ? constants : text));
+                put32(image_free, field, numbers.contains(field) && &links == &fields ? 0 : target - (target >= data ? data : target >= constants ? constants : text));
             for (const auto value : image_free) contents.push_back(std::to_integer<unsigned>(value));
             record(0xa0, contents);
-            for (const auto& [field, target] : links)
-                record(0x9d, {0xe4 | field >> 8, field & 255, 0x14, 1, segment_of(target)}); // 32-bit, in group 1.
+            for (const auto& [field, target] : links) {
+                const bool number = numbers.contains(field) && &links == &fields;
+                record(0x9d, {0xe4 | field >> 8, field & 255, number ? 0x16u : 0x14u, 1,
+                              number ? externals.at(numbers.at(field)) : segment_of(target)}); // 32-bit, in group 1.
+            }
         };
         add_contents(bytes, fields);
         contents = {3, 0, 0};

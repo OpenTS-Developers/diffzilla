@@ -28,9 +28,13 @@ struct ValueSearch {
     std::uint32_t list_field = 0;        // Where the code has the address of the list.
     std::string problem;                 // Why the values are not certain. Then the places and `slots` are not set.
 };
+// What the code shows about a 32-bit field.
+struct SearchField {
+    bool number = false;                 // It is no address of anything, here or elsewhere.
+    std::optional<std::uint32_t> target; // The place in this code that it leads to.
+};
 // The search that gives `jump` its index, or nothing if none does. `before` gives the instruction that runs on into the one
-// at an address, unless something else leads there. `address` gives the place that a 32-bit field leads to, from
-// where the field is and its value.
+// at an address, unless something else leads there. `field_at` gets where a field is and its value.
 std::optional<ValueSearch> value_search(const CodeStep& jump, const std::function<std::optional<CodeStep>(std::uint32_t)>& before,
-                                        const std::function<std::optional<std::uint32_t>(std::uint32_t, std::uint32_t)>& address);
+                                        const std::function<SearchField(std::uint32_t, std::uint32_t)>& field_at);
 } // namespace diffzilla::detail

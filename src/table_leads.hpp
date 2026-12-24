@@ -68,7 +68,8 @@ struct TableLeads {
     void index_unproven(); // For unproven_in, when `unproven` is complete.
 };
 // A jump through a table that has a list of dwords in front of it. The jump itself has no address, so this looks for its
-// bytes: `repne scasd`, then `jmp cs:[edi+n]`. `address` gives the place that the four bytes at an offset lead to.
+// bytes: `jmp cs:[edi+n]` after `repne scasd`, or after any `scasd` and `mov edi` with an address. `address` gives the
+// place that the four bytes at an offset lead to.
 struct TableJump {
     std::uint32_t jump = 0, table = 0; // The table is only a guess, and the jump if there is none.
 };

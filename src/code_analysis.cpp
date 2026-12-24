@@ -475,9 +475,9 @@ std::optional<ValueSearch> CodeAnalysis::search_of(std::uint32_t dispatch) const
         const auto& fact = std::prev(next)->second;
         return fact.start.value + fact.instruction.length == at ? std::optional(step(fact)) : std::nullopt;
     };
-    return value_search(step(instructions_.at(dispatch)), before, [&](std::uint32_t, std::uint32_t value) -> std::optional<std::uint32_t> {
+    return value_search(step(instructions_.at(dispatch)), before, [&](std::uint32_t, std::uint32_t value) {
         const auto target = rva(image_, value);
-        return target ? std::optional(target->value) : std::nullopt;
+        return SearchField{!target, target ? std::optional(target->value) : std::nullopt};
     });
 }
 

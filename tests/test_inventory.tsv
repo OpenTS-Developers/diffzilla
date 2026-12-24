@@ -3317,6 +3317,7 @@ table_leads.a_function_with_a_table_is_exported_and_read_back	*	core
 table_leads.a_list_between_the_code_of_a_function_is_not_supported	*	core
 table_leads.a_list_of_values_without_proof_says_why	*	core
 table_leads.a_microsoft_project_reads_the_same_object_as_before	*	core
+table_leads.a_number_is_not_the_address_that_it_equals	*	core
 table_leads.a_package_gives_its_compiler_for_watcom_only	*	core
 table_leads.a_switch_that_searches_its_values_matches_and_changed_values_do_not	*	core
 table_leads.a_table_between_the_code_of_a_function_needs_no_lead	*	core
@@ -3325,11 +3326,13 @@ table_leads.an_object_gives_each_table_to_its_function	*	core
 table_leads.an_original_without_a_module_starts_at_its_table	*	core
 table_leads.coverage_counts_the_table_and_the_code	*	core
 table_leads.discovery_follows_a_search_with_its_lead	*	core
+table_leads.each_jump_through_a_table_searches_the_same_list	*	core
 table_leads.fill_that_aligns_the_entry_belongs_to_the_table	*	core
 table_leads.functions_with_tables_match_and_changed_tables_do_not	*	core
 table_leads.impossible_function_leads_are_refused	*	core
 table_leads.lists_between_the_tables_of_one_function_are_in_its_lead	*	core
 table_leads.one_limit_covers_all_functions_of_a_section	*	core
+table_leads.only_a_plain_search_is_followed	*	core
 table_leads.the_listing_reads_the_table_as_data	*	core
 task.callback_failure_cleans_staging	*	core
 task.cancellation_at_publication_cleans_staging	*	core

@@ -13,6 +13,7 @@
 #include "table_leads_fixture.hpp"
 #include "test_case.hpp"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 
@@ -89,21 +90,25 @@ void a_function_lead_survives_saving_and_undo()
     const test::TempDir temporary("table-leads");
     const auto root = temporary.path();
     save_project_new(code.project(image), root / "project");
-    ProjectEditor editor(load_project_snapshot(root / "project"));
-    editor.apply("Set lead", [](Project& draft) {
-        symbol_of(draft, "select_").lead = 12;
-        derive_format_state(draft);
-    });
-    require(std::ranges::find(editor.draft().symbols, "select_", &ProjectSymbol::id)->lead == 12, "the edit was lost");
-    save_project_new(editor.draft(), root / "saved");
-    const auto saved = load_project(root / "saved");
-    const auto& symbol = *std::ranges::find(saved.symbols, "select_", &ProjectSymbol::id);
-    require(symbol.lead == 12 && !symbol.size && symbol.contribution_id.empty(), "the saved lead differs");
-    require(editor.undo() && !std::ranges::find(editor.draft().symbols, "select_", &ProjectSymbol::id)->lead
-                && !editor.draft().required_features.contains(symbol_lead_feature),
-            "undo did not remove the lead");
-    require(editor.redo() && std::ranges::find(editor.draft().symbols, "select_", &ProjectSymbol::id)->lead == 12,
-            "redo did not restore the lead");
+    // With a list of bytes in front of its table, a lead can have any size.
+    for (const std::uint32_t lead : {12u, 11u}) {
+        ProjectEditor editor(load_project_snapshot(root / "project"));
+        editor.apply("Set lead", [&](Project& draft) {
+            symbol_of(draft, "select_").lead = lead;
+            derive_format_state(draft);
+        });
+        require(std::ranges::find(editor.draft().symbols, "select_", &ProjectSymbol::id)->lead == lead, "the edit was lost");
+        const auto folder = root / ("saved" + std::to_string(lead));
+        save_project_new(editor.draft(), folder);
+        const auto saved = load_project(folder);
+        const auto& symbol = *std::ranges::find(saved.symbols, "select_", &ProjectSymbol::id);
+        require(symbol.lead == lead && !symbol.size && symbol.contribution_id.empty(), "the saved lead differs");
+        require(editor.undo() && !std::ranges::find(editor.draft().symbols, "select_", &ProjectSymbol::id)->lead
+                    && !editor.draft().required_features.contains(symbol_lead_feature),
+                "undo did not remove the lead");
+        require(editor.redo() && std::ranges::find(editor.draft().symbols, "select_", &ProjectSymbol::id)->lead == lead,
+                "redo did not restore the lead");
+    }
 }
 void coverage_counts_the_table_and_the_code()
 {
@@ -459,11 +464,7 @@ void a_list_of_values_without_proof_says_why()
         check(patched(entry + 5, 0xbe), "does not show where its list of values is", "a search from an unknown place");
         check(patched(entry, 0xba), "does not show where its list of values is", "a search of unknown length");
         // `repe scas` ends at the first value that differs.
-        if (width != 4) {
-            auto equal = patched(entry + 10, 0xf3);
-            const auto object = d::parse_coff(equal.object(), d::object_limits("watcom10.6"));
-            require(object.table_leads(0).leads.empty() || object.table_leads(0).leads[0].lists.empty(), "repe scas finds a value");
-        }
+        check(patched(entry + 10, 0xf3), "is not the search that a `switch` has", "repe scas");
         auto named = code;
         named.functions["label_"] = 1 + 2 * width;
         check(named, "a symbol is in its list of values", "a name in the list");
@@ -484,6 +485,166 @@ void a_list_of_values_without_proof_says_why()
         auto backwards = patched(cases, 0xfd); // `std`, then the end.
         backwards.bytes[cases + 1] = std::byte{0xc3};
         check(backwards, "backwards", "a function that sets the direction");
+    }
+}
+// `select_` with a list of three values, as single parts that a test can replace.
+struct SearchParts {
+    using Bytes = std::vector<unsigned>;
+    unsigned width = 1;
+    Bytes count{0xb9, 4, 0, 0, 0}, between, search, after;
+    Bytes again;                 // Behind the jump: parts of a second search, up to its jump through the same table.
+    std::uint32_t again_list = 1;
+    bool count_is_address = false, count_leads_away = false, cs = true;
+    std::optional<std::uint32_t> name_at; // From the entry.
+    explicit SearchParts(unsigned bytes) : width(bytes), search(bytes == 1 ? Bytes{0xf2, 0xae} : bytes == 2 ? Bytes{0xf2, 0x66, 0xaf} : Bytes{0xf2, 0xaf}) {}
+
+    detail::TableLeads proof() const
+    {
+        std::vector<std::byte> code{std::byte{0xc3}};
+        std::vector<detail::CodeAddress> addresses;
+        const auto add = [&](const Bytes& values) { for (const auto value : values) code.push_back(static_cast<std::byte>(value)); };
+        const auto address = [&](std::uint32_t target) {
+            addresses.push_back({static_cast<std::uint32_t>(code.size()), false, target});
+            add({0, 0, 0, 0});
+        };
+        const auto jump = [&](std::uint32_t table) {
+            if (cs) add({0x2e});
+            if (width == 4) add({0xff, 0x67, 8});
+            else { add({0xff, 0x24, 0x8d}); address(table); }
+        };
+        for (unsigned n = 0; n < 3 * width; ++n) add({n % width ? 0 : 9 - n});
+        const auto table = static_cast<std::uint32_t>(code.size()), entry = table + 16;
+        const auto slots = addresses.size();
+        for (unsigned n = 0; n < 4; ++n) address(0);
+        add(count);
+        if (count_is_address || count_leads_away)
+            addresses.push_back({entry + 1, false, count_leads_away ? std::nullopt : std::optional(4u)});
+        add({0xbf}); address(1);
+        add(between); add(search); add(after);
+        jump(table);
+        const auto cases = static_cast<std::uint32_t>(code.size());
+        if (!again.empty()) {
+            add({0xb9, again[0], 0, 0, 0, 0xbf}); address(again_list);
+            add(search);
+            jump(table);
+        }
+        const auto end = static_cast<std::uint32_t>(code.size());
+        add({0x40, 0x40, 0x40, 0xc3});
+        for (unsigned n = 0; n < 4; ++n) addresses[slots + n].target = again.empty() || n ? end + n : cases;
+        if (again.size() > 1) addresses[slots + 1].target = cases + again[1]; // A case that leads into the second search.
+        std::vector<std::uint32_t> names{0, entry};
+        const std::vector<std::uint32_t> functions = names;
+        if (name_at) names.push_back(entry + *name_at);
+        std::ranges::sort(addresses, {}, &detail::CodeAddress::offset);
+        return detail::prove_table_leads({code, addresses, names, functions});
+    }
+};
+void only_a_plain_search_is_followed()
+{
+    using Bytes = SearchParts::Bytes;
+    for (const unsigned width : {1u, 2u, 4u}) {
+        const auto accepted = [&](const SearchParts& parts, const std::string& what) {
+            const auto found = parts.proof();
+            require(found.unproven.empty() && found.leads.size() == 1 && found.leads[0].size == 16 + 3 * width && found.leads[0].lists.size() == 1,
+                    std::to_string(width) + " bytes: " + what + " is refused: " + (found.unproven.empty() ? "" : found.unproven[0].reason));
+        };
+        const auto refused = [&](const SearchParts& parts, const std::string& what, std::string_view reason) {
+            const auto found = parts.proof();
+            const auto text = std::to_string(width) + " bytes: " + what;
+            require(found.leads.empty() && !found.unproven.empty(), text + (found.leads.empty() ? " has no reason" : " is accepted"));
+            require(found.unproven[0].reason.find(reason) != std::string::npos, text + ": " + found.unproven[0].reason);
+        };
+        const SearchParts usual(width);
+        const auto between = [&](Bytes bytes) { auto parts = usual; parts.between = std::move(bytes); return parts; };
+        const auto after = [&](Bytes bytes) { auto parts = usual; parts.after = std::move(bytes); return parts; };
+        const auto search = [&](Bytes bytes) { auto parts = usual; parts.search = std::move(bytes); return parts; };
+        accepted(usual, "the usual search");
+        accepted(between({0xb8, 1, 0, 0, 0}), "mov eax in front of the search");
+        accepted(after({0xb8, 1, 0, 0, 0}), "mov eax behind the search");
+        accepted(after({0x07}), "pop es");
+
+        constexpr auto unknown = "does not show where its list of values is", changed = "can change the search";
+        refused(between({0xe8, 0, 0, 0, 0}), "a call", unknown);
+        refused(between({0xeb, 0}), "a jump", unknown);
+        refused(between({0xb1, 4}), "mov cl", unknown);
+        refused(between({0x66, 0xbf, 1, 0}), "mov di", unknown);
+        refused(between({0x89, 0xc1}), "mov ecx, eax", unknown);
+        refused(between({0x89, 0xc7}), "mov edi, eax", unknown);
+        refused(between({0xa5}), "movsd", unknown);
+        refused(between({0x6c}), "insb", unknown);
+        refused(between({0x61}), "popad", unknown);
+        refused(between({0x9d}), "popfd", changed);
+        refused(between({0xcd, 0x21}), "int", changed);
+        refused(after({0x9d}), "popfd behind the search", changed);
+        refused(after({0xe8, 0, 0, 0, 0}), "a call behind the search", "");
+        auto parts = usual;
+        parts.count_is_address = true;
+        refused(parts, "an address as the count", unknown);
+        parts = usual;
+        parts.count_leads_away = true;
+        refused(parts, "an address of another section as the count", unknown);
+        parts = usual;
+        parts.name_at = 10;
+        refused(parts, "a symbol on the search", unknown);
+        parts = usual;
+        parts.cs = false;
+        require(parts.proof().leads.empty(), "a jump without cs: has a lead");
+
+        constexpr auto other = "is not the search that a `switch` has";
+        auto repe = usual.search;
+        repe[0] = 0xf3;
+        refused(search(repe), "repe scas", other);
+        refused(search(Bytes(usual.search.begin() + 1, usual.search.end())), "scas without repne", other);
+        auto small = usual.search;
+        small.insert(small.begin(), 0x67);
+        refused(search(small), "a search with cx and di", other);
+    }
+}
+void each_jump_through_a_table_searches_the_same_list()
+{
+    for (const unsigned width : {1u, 2u}) {
+        SearchParts parts(width);
+        parts.again = {4};
+        require(parts.proof().leads.size() == 1 && parts.proof().unproven.empty(), "the same search twice is refused");
+        const auto refused = [&](std::string_view reason, std::string_view what) {
+            const auto found = parts.proof();
+            require(found.leads.empty() && found.unproven.size() == 2, std::string(what) + " is accepted");
+            require(std::ranges::any_of(found.unproven, [&](const auto& row) { return row.reason.find(reason) != std::string::npos; }),
+                    std::string(what) + ": " + found.unproven[0].reason);
+        };
+        parts.again = {4, 10}; // Past both `mov`.
+        refused("does not show where its list of values is", "a jump into the second search");
+        parts.again = {3};
+        refused("does not lead to the jump table", "a second search that is too short");
+        parts.again_list = 1 + width;
+        refused("do not search the same list", "a second search of a part of the list");
+    }
+}
+void a_number_is_not_the_address_that_it_equals()
+{
+    const auto original = LeadCodeFixture::usual();
+    const auto bytes = original.image();
+    for (const char* name : {"", "_value", "_number"}) {
+        auto yours = original;
+        if (*name) yours.numbers[1] = name;
+        const auto object = d::parse_coff(yours.object(), d::object_limits("watcom10.6"));
+        const auto number = std::ranges::find_if(object.symbols(), [&](const auto& row) { return row.name == name && row.location == d::Location::Absolute; });
+        require(!*name || number != object.symbols().end() && number->value == LeadCodeFixture::base + LeadCodeFixture::data, "the object has no such number");
+        for (const bool mapped : {false, true}) {
+            const test::TempDir temporary("table-leads");
+            auto project = with_lead(original.project(bytes), 12);
+            if (mapped) project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+            derive_format_state(project);
+            save_project_new(project, temporary.path() / "project");
+            const auto model = load_project_read_view(temporary.path() / "project");
+            const auto image = parse_pe(bytes);
+            const Listing listing(model, &image);
+            const auto index = detail::shared_named_index(model, image);
+            const auto inputs = d::no_module_inputs(model, image, listing, *index, "before_", object, d::find_definition(object, "before_").value());
+            const auto result = d::compare(inputs.original, inputs.yours, d::configured_options(model.diff_configuration()));
+            if (!*name) require(!mapped || result.strict_percent == 100, "before_ does not match itself");
+            else require(result.strict_percent < 100, std::string(name) + (mapped ? " (mapped)" : "") + ": a number matches an address with a relocation");
+        }
     }
 }
 // Watcom writes the table of the outer `switch` first, so the list of the inner one is between the two. Only the outer
@@ -648,6 +809,9 @@ int main(int argc, char** argv)
         {"fill_that_aligns_the_entry_belongs_to_the_table", fill_that_aligns_the_entry_belongs_to_the_table},
         {"a_switch_that_searches_its_values_matches_and_changed_values_do_not", a_switch_that_searches_its_values_matches_and_changed_values_do_not},
         {"a_list_of_values_without_proof_says_why", a_list_of_values_without_proof_says_why},
+        {"only_a_plain_search_is_followed", only_a_plain_search_is_followed},
+        {"each_jump_through_a_table_searches_the_same_list", each_jump_through_a_table_searches_the_same_list},
+        {"a_number_is_not_the_address_that_it_equals", a_number_is_not_the_address_that_it_equals},
         {"lists_between_the_tables_of_one_function_are_in_its_lead", lists_between_the_tables_of_one_function_are_in_its_lead},
         {"a_list_between_the_code_of_a_function_is_not_supported", a_list_between_the_code_of_a_function_is_not_supported},
         {"discovery_follows_a_search_with_its_lead", discovery_follows_a_search_with_its_lead},
