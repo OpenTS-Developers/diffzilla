@@ -52,27 +52,27 @@ public:
     // (rebinds, decisions). IDs, owners, kinds, sources and locations should be
     // unchanged; other changes validate globally.
     bool replace_references(std::string description, std::vector<ProjectReference> replacements,
-                            const NativeTaskControl* control = nullptr);
+                            const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     // diffzilla::create_symbol as one history group: the same refusals, derived
     // identity and group as the callback edit, appended to the native table.
-    StableId create_symbol(std::string description, ProjectSymbol record, const NativeTaskControl* control = nullptr);
+    StableId create_symbol(std::string description, ProjectSymbol record, const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     // diffzilla::remove_symbol likewise; releasing an identity that diagnostics or
     // auxiliary rows name uses the legacy algorithm.
-    bool remove_symbol(std::string description, const StableId& id, const NativeTaskControl* control = nullptr);
+    bool remove_symbol(std::string description, const StableId& id, const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     // diffzilla::split_contribution plus the GUI's allocation gate for the group
     // (check_allocation_changes, nothing deliberate), returning the tail's ID.
     StableId split_contribution(std::string description, const SplitRequest& request,
-                                const NativeTaskControl* control = nullptr);
+                                const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     // diffzilla::create_contribution / update_contribution plus the GUI's
     // allocation gate (the edited allocation may be deliberate).
     StableId create_contribution(std::string description, Contribution record, bool deliberate,
-                                 const NativeTaskControl* control = nullptr);
+                                 const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     bool update_contribution(std::string description, Contribution replacement, bool deliberate,
-                             const NativeTaskControl* control = nullptr);
+                             const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     // diffzilla::merge_contributions; releasing an identity that diagnostics or
     // auxiliary rows name uses the legacy algorithm.
     bool merge_contributions(std::string description, const StableId& id, const StableId& next_id,
-                             const NativeTaskControl* control = nullptr);
+                             const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     bool undo();
     bool redo();
     bool can_undo() const noexcept;

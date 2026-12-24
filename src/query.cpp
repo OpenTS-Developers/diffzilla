@@ -849,7 +849,7 @@ ListingRebindPreview preview_reference_rebind(const Listing& listing, std::strin
     return std::move(*result);
 }
 
-DefineResult define_project_record(ProjectEditor& editor, const DefineDescriptor& definition)
+DefineResult define_project_record(ProjectEditor& editor, const DefineDescriptor& definition, const PeImage* image)
 {
     const auto name = trimmed(definition.name);
     if (definition.end <= definition.start.value || definition.end > rva_end)
@@ -873,7 +873,7 @@ DefineResult define_project_record(ProjectEditor& editor, const DefineDescriptor
             result.symbol_id = create_symbol(draft, std::move(symbol));
             check_allocation_changes(editor.draft(), draft, definition.deliberate
                 ? std::vector<StableId>{result.contribution_id} : std::vector<StableId>{});
-        });
+        }, nullptr, image);
     } catch (const ValidationError& error) { throw QueryError(QueryErrorCode::ValidationFailed, error.what()); }
     return result;
 }
@@ -966,7 +966,7 @@ DefineResult promote_function_proposal(ProjectEditor& editor, const PeImage& ima
                 throw QueryError(QueryErrorCode::InvalidDefinition, hazard.message);
         }
         detail::task_checkpoint(control);
-    });
+    }, control, &image);
     return result;
 }
 

@@ -2872,7 +2872,7 @@ DraftInfo MappingService::begin_reversal(ProjectHandle handle, std::string_view 
     auto model = materialize_project_changes(current, reverse);
     auto draft = std::make_shared<DraftState>(); draft->project = project; draft->image = project->image;
     draft->editor = std::make_unique<ProjectEditor>(current);
-    draft->editor->apply(description, [&](Project& value) { replace_model(value, model); });
+    draft->editor->apply(description, [&](Project& value) { replace_model(value, model); }, nullptr, draft->image.get());
     IntentGroup group{description, {}, {}, {true, {}}, IntentKind::Reversal};
     group.effects.push_back({created_ids(record_ids(current.project()), model), 0});
     group.receipt_id = std::string(receipt_id);
@@ -3483,7 +3483,7 @@ DraftDefineResult MappingService::apply_definition(DraftHandle handle, std::uint
     std::lock_guard lock(draft->mutex); generation(*draft, expected); advanceable(*draft); editable(*draft);
     std::shared_ptr<BulkCharge> bulk_work;
     auto preview = state_->replay(*draft, draft->editor->base(), false, nullptr, false, &bulk_work);
-    const auto defined = define_project_record(*preview, definition);
+    const auto defined = define_project_record(*preview, definition, draft->image.get());
     const auto allocation = std::ranges::find(preview->draft().contributions, defined.contribution_id, &Contribution::id);
     const auto symbol = std::ranges::find(preview->draft().symbols, defined.symbol_id, &ProjectSymbol::id);
     if (allocation == preview->draft().contributions.end() || symbol == preview->draft().symbols.end())

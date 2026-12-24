@@ -612,7 +612,7 @@ bool RevisionEditor::apply(std::string description, const std::function<void(Pro
 }
 
 bool RevisionEditor::replace_references(std::string description, std::vector<ProjectReference> replacements,
-                                        const NativeTaskControl* control)
+                                        const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
@@ -635,7 +635,7 @@ bool RevisionEditor::replace_references(std::string description, std::vector<Pro
                     if (!found) throw ValidationError("replacement reference does not exist: " + replacement.id);
                     *found = replacement;
                 }
-            }, control);
+            }, control, image);
         });
         return changed;
     }
@@ -760,14 +760,14 @@ OperationResult RevisionEditor::apply(std::span<const Operation> operations, std
     return result;
 }
 
-StableId RevisionEditor::create_symbol(std::string description, ProjectSymbol record, const NativeTaskControl* control)
+StableId RevisionEditor::create_symbol(std::string description, ProjectSymbol record, const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
     if (!state.native_eligible(control) || !record.provenance.empty() || record.absolute_value || record.lead) {
         StableId id;
         state.legacy([&](ProjectEditor& editor) {
-            (void)editor.apply(std::move(description), [&](Project& draft) { id = diffzilla::create_symbol(draft, std::move(record)); }, control);
+            (void)editor.apply(std::move(description), [&](Project& draft) { id = diffzilla::create_symbol(draft, std::move(record)); }, control, image);
         });
         return id;
     }
@@ -806,14 +806,14 @@ StableId RevisionEditor::create_symbol(std::string description, ProjectSymbol re
     return id;
 }
 
-bool RevisionEditor::remove_symbol(std::string description, const StableId& id, const NativeTaskControl* control)
+bool RevisionEditor::remove_symbol(std::string description, const StableId& id, const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
     const auto legacy = [&] {
         bool changed = false;
         state.legacy([&](ProjectEditor& editor) {
-            changed = editor.apply(std::move(description), [&](Project& draft) { diffzilla::remove_symbol(draft, id); }, control);
+            changed = editor.apply(std::move(description), [&](Project& draft) { diffzilla::remove_symbol(draft, id); }, control, image);
         });
         return changed;
     };
@@ -856,7 +856,7 @@ bool RevisionEditor::remove_symbol(std::string description, const StableId& id, 
 }
 
 StableId RevisionEditor::split_contribution(std::string description, const SplitRequest& request,
-                                            const NativeTaskControl* control)
+                                            const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
@@ -869,7 +869,7 @@ StableId RevisionEditor::split_contribution(std::string description, const Split
                 before.contributions = draft.contributions;
                 id = diffzilla::split_contribution(draft, request);
                 check_allocation_changes(before, draft);
-            }, control);
+            }, control, image);
         });
         return id;
     }
@@ -939,7 +939,7 @@ StableId RevisionEditor::split_contribution(std::string description, const Split
 }
 
 StableId RevisionEditor::create_contribution(std::string description, Contribution record, bool deliberate,
-                                             const NativeTaskControl* control)
+                                             const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
@@ -952,7 +952,7 @@ StableId RevisionEditor::create_contribution(std::string description, Contributi
                 before.contributions = draft.contributions;
                 id = diffzilla::create_contribution(draft, std::move(record));
                 check_allocation_changes(before, draft, deliberate ? std::vector<StableId>{id} : std::vector<StableId>{});
-            }, control);
+            }, control, image);
         });
         return id;
     }
@@ -993,7 +993,7 @@ StableId RevisionEditor::create_contribution(std::string description, Contributi
 }
 
 bool RevisionEditor::update_contribution(std::string description, Contribution replacement, bool deliberate,
-                                         const NativeTaskControl* control)
+                                         const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
@@ -1007,7 +1007,7 @@ bool RevisionEditor::update_contribution(std::string description, Contribution r
                 before.contributions = draft.contributions;
                 diffzilla::update_contribution(draft, replacement);
                 check_allocation_changes(before, draft, deliberate ? std::vector<StableId>{replacement.id} : std::vector<StableId>{});
-            }, control);
+            }, control, image);
         });
         return changed;
     }
@@ -1048,14 +1048,14 @@ bool RevisionEditor::update_contribution(std::string description, Contribution r
 }
 
 bool RevisionEditor::merge_contributions(std::string description, const StableId& id, const StableId& next_id,
-                                         const NativeTaskControl* control)
+                                         const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
     const auto legacy = [&] {
         bool changed = false;
         state.legacy([&](ProjectEditor& editor) {
-            changed = editor.apply(std::move(description), [&](Project& draft) { diffzilla::merge_contributions(draft, id, next_id); }, control);
+            changed = editor.apply(std::move(description), [&](Project& draft) { diffzilla::merge_contributions(draft, id, next_id); }, control, image);
         });
         return changed;
     };

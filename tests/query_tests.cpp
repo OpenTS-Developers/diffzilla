@@ -1,5 +1,6 @@
 #include "diffzilla/query.hpp"
 #include "synthetic_pe.hpp"
+#include "claim_fixture.hpp"
 #include "discovery_fixture.hpp"
 #include "diffzilla/reference.hpp"
 #include "allocation_counter.hpp"
@@ -720,6 +721,28 @@ void atomic_definitions()
     require(editor.redo_labels().empty(), "Successful definition did not clear redo history");
 }
 
+void definitions_in_a_section_with_a_claim_use_the_original()
+{
+    const auto image = parse_pe(testing::switch_bytes());
+    TemporaryDirectory temporary;
+    const auto root = temporary.path / "project";
+    save_project_new(testing::discovery_project(image), root);
+    testing::save_claims(root, image, {testing::unrelated_claim(image, "text", Rva{0x1180})});
+    ProjectEditor editor(load_project_snapshot(root));
+    DefineDescriptor definition;
+    definition.start = Rva{0x1100}; definition.end = 0x1110; definition.name = "defined";
+    definition.module_id = "module"; definition.section_id = "text";
+    rejects(QueryErrorCode::ValidationFailed, [&] { define_project_record(editor, definition); });
+    require(define_project_record(editor, definition, &image).changed, "The definition changed nothing");
+    definition.start = Rva{0x1178}; definition.end = 0x1188; definition.name = "over_the_claim"; definition.size = 0x10;
+    rejects(QueryErrorCode::ValidationFailed, [&] { define_project_record(editor, definition, &image); });
+    ReviewedFunctionDefinition review;
+    review.proposal = discover_function(editor.draft(), image, Rva{0x1000});
+    review.definition.start = Rva{0x1000}; review.definition.end = review.proposal.primary.end;
+    review.definition.module_id = "module"; review.definition.section_id = "text"; review.definition.name = "switch_function";
+    require(promote_function_proposal(editor, image, review).changed, "The proposal changed nothing");
+}
+
 void reviewed_discovery_is_atomic_and_reload_safe()
 {
     const auto image = parse_pe(testing::switch_bytes());
@@ -968,6 +991,7 @@ int main(int argc, char** argv)
         {"explicit_reference_decisions_are_atomic_and_bounded", explicit_reference_decisions_are_atomic_and_bounded},
         {"exact_symbol_addresses_are_indexed_and_reset", exact_symbol_addresses_are_indexed_and_reset},
         {"atomic_definitions", atomic_definitions},
+        {"definitions_in_a_section_with_a_claim_use_the_original", definitions_in_a_section_with_a_claim_use_the_original},
         {"reviewed_discovery_is_atomic_and_reload_safe", reviewed_discovery_is_atomic_and_reload_safe},
         {"detached_short_edges_roll_back_and_rel32_survives_reload", detached_short_edges_roll_back_and_rel32_survives_reload},
         {"existing_function_attachment_preserves_identity", existing_function_attachment_preserves_identity},

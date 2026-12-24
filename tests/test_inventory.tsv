@@ -1348,6 +1348,7 @@ diff_weak_removal_failure	Release	fault
 diff_weak_removal_workflow	*	core
 diff_weak_repair.data_view_proof	*	core
 diff_weak_repair.folded	*	core
+diff_weak_repair.proof_in_a_section_with_a_claim	*	core
 diff_weak_repair.protected_storage	*	core
 diff_weak_repair.scalar	*	core
 diff_weak_repair.signed_expression	*	core
@@ -2718,6 +2719,7 @@ publication_failure	Release	fault
 query.atomic_definitions	*	core
 query.catalogs_and_scopes	*	core
 query.contribution_neighbors_preserve_original_order	*	core
+query.definitions_in_a_section_with_a_claim_use_the_original	*	core
 query.detached_short_edges_roll_back_and_rel32_survives_reload	*	core
 query.exact_symbol_addresses_are_indexed_and_reset	*	core
 query.existing_function_attachment_preserves_identity	*	core

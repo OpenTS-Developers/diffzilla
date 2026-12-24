@@ -2824,7 +2824,7 @@ void Session::rebind(const StableId& reference, const StableId& target)
         worker.require_editable(); (void)worker.view();
         auto rebound = rebound_project_reference(worker.view(), reference, target);
         const auto label = utf8("Change relocation target to " + worker.target_name(rebound.target_id));
-        if (worker.editor->replace_references(label, {std::move(rebound)})) {
+        if (worker.editor->replace_references(label, {std::move(rebound)}, nullptr, worker.image.get())) {
             ++worker.generation; worker.index();
         }
     }, {}, true);
@@ -3202,7 +3202,7 @@ void Session::apply_image_review(ImageReviewEdit edit, ImageContextCapture sourc
                 record.rva = edit.address;
                 record.kind = edit.symbol_kind;
                 record.binding = edit.binding;
-                (void)worker.editor->create_symbol("Add symbol at address", std::move(record));
+                (void)worker.editor->create_symbol("Add symbol at address", std::move(record), nullptr, worker.image.get());
                 ++worker.generation;
                 worker.index();
                 return;
@@ -4012,7 +4012,7 @@ void Session::create_contribution(const StableId& module, const StableId& sectio
         Contribution record;
         record.module_id = module; record.section_id = section;
         record.rva = start; record.size = end - start.value; record.kind = kind;
-        (void)worker.editor->create_contribution("Create allocation", std::move(record), deliberate);
+        (void)worker.editor->create_contribution("Create allocation", std::move(record), deliberate, nullptr, worker.image.get());
         ++worker.generation; worker.index();
     }, {}, true);
 }
@@ -4027,7 +4027,7 @@ void Session::update_contribution(const ContributionEdit& edit)
         replacement.module_id = edit.module_id; replacement.section_id = edit.section_id;
         replacement.kind = edit.kind; replacement.alignment = edit.alignment; replacement.comdat = edit.comdat; replacement.common = edit.common;
         replacement.rva = edit.start; replacement.size = edit.end - edit.start.value;
-        if (worker.editor->update_contribution("Edit allocation", std::move(replacement), edit.deliberate)) {
+        if (worker.editor->update_contribution("Edit allocation", std::move(replacement), edit.deliberate, nullptr, worker.image.get())) {
             ++worker.generation; worker.index();
         }
     }, {}, true);
@@ -4036,7 +4036,7 @@ void Session::split_contribution(const StableId& id, Rva at)
 {
     dispatch([id, at](Worker& worker, Reply&) {
         worker.require_editable(); (void)worker.view();
-        (void)worker.editor->split_contribution("Split allocation", {id, at});
+        (void)worker.editor->split_contribution("Split allocation", {id, at}, nullptr, worker.image.get());
         ++worker.generation; worker.index();
     }, {}, true);
 }
@@ -4051,7 +4051,7 @@ void Session::merge_contribution(const StableId& id)
         const auto next = worker.view().contribution_starting_at(end);
         if (!next) throw ValidationError("No allocation starts where this one ends");
         const auto following = next->id;
-        if (worker.editor->merge_contributions("Merge allocations", id, following)) {
+        if (worker.editor->merge_contributions("Merge allocations", id, following, nullptr, worker.image.get())) {
             ++worker.generation; worker.index();
         }
     }, {}, true);
@@ -4062,7 +4062,7 @@ void Session::delete_contribution(const StableId& id)
         worker.require_editable(); (void)worker.view();
         if (worker.editor->apply("Delete allocation", [&](Project& draft) {
             diffzilla::remove_contribution(draft, id);
-        })) { ++worker.generation; worker.index(); }
+        }, nullptr, worker.image.get())) { ++worker.generation; worker.index(); }
     }, {}, true);
 }
 namespace {
@@ -4315,14 +4315,14 @@ void Session::decide_references(std::vector<StableId> ids, ReferenceState state)
             : made.size() + replacements.size() == 1 ? QStringLiteral("Make relocation")
             : QStringLiteral("Make or restore %1 relocations").arg(made.size() + replacements.size());
         bool changed = false;
-        if (made.empty()) changed = worker.editor->replace_references(utf8(label), std::move(replacements));
+        if (made.empty()) changed = worker.editor->replace_references(utf8(label), std::move(replacements), nullptr, worker.image.get());
         else changed = worker.editor->apply(utf8(label), [&](Project& draft) {
             std::unordered_map<std::string_view, const ProjectReference*> changed_rows;
             for (const auto& row : replacements) changed_rows.emplace(row.id, &row);
             for (auto& row : draft.references)
                 if (const auto found = changed_rows.find(row.id); found != changed_rows.end()) row = *found->second;
             draft.references.insert(draft.references.end(), made.begin(), made.end());
-        });
+        }, nullptr, worker.image.get());
         if (changed) { ++worker.generation; worker.index(); }
     }, {}, true);
 }
@@ -4338,7 +4338,7 @@ void Session::delete_reference(const StableId& id)
         if (worker.editor->apply(utf8(label), [&](Project& draft) {
             release_record(draft, id);
             std::erase_if(draft.references, [&](const ProjectReference& value) { return value.id == id; });
-        })) { ++worker.generation; worker.index(); }
+        }, nullptr, worker.image.get())) { ++worker.generation; worker.index(); }
     }, {}, true);
 }
 void Session::define(const Definition& definition)
@@ -4381,7 +4381,7 @@ void Session::define(const Definition& definition)
                 });
             } else
                 worker.editor->legacy(
-                    [&](ProjectEditor& editor) { changed = define_project_record(editor, request).changed; });
+                    [&](ProjectEditor& editor) { changed = define_project_record(editor, request, worker.image.get()).changed; });
             if (changed) {
                 ++worker.generation;
                 worker.index();
@@ -4401,7 +4401,7 @@ void Session::create_symbol(const SymbolEdit& edit)
         record.contribution_id = edit.contribution_id; record.rva = edit.rva;
         record.binding = edit.binding; record.kind = edit.kind; record.size = edit.size;
         record.type_id = edit.type_id; record.absolute_value = edit.absolute_value;
-        (void)worker.editor->create_symbol(utf8("Create symbol " + name), std::move(record));
+        (void)worker.editor->create_symbol(utf8("Create symbol " + name), std::move(record), nullptr, worker.image.get());
         ++worker.generation; worker.index();
     }, {}, true);
 }
@@ -4463,7 +4463,7 @@ void Session::delete_symbol(const StableId& id)
     dispatch([id](Worker& worker, Reply&) {
         worker.require_editable(); (void)worker.view();
         const auto label = "Delete symbol " + worker.symbol_name(id);
-        if (worker.editor->remove_symbol(utf8(label), id)) {
+        if (worker.editor->remove_symbol(utf8(label), id, nullptr, worker.image.get())) {
             ++worker.generation; worker.index();
         }
     }, {}, true);

@@ -6,6 +6,7 @@
 #include "diffzilla/fold.hpp"
 #include "synthetic_pe.hpp"
 #include "names_list_fixture.hpp"
+#include "claim_fixture.hpp"
 #include "discovery_fixture.hpp"
 #include "switch_storage_lifecycle_fixture.hpp"
 #include "../src/rpc_codec.hpp"
@@ -1005,6 +1006,63 @@ void seed_and_definition_intentions()
     }
     require(service.commit(opened.handle, request(defined.draft, "defined")).status == OperationStatus::Committed,
         "Logged definition could not replay with its original identities");
+}
+
+void edits_of_a_section_with_a_claim_use_the_original()
+{
+    std::string problems;
+    const auto step = [&](std::string_view what, const std::function<void()>& run) {
+        try { run(); } catch (const std::exception& error) { problems += std::string(what) + ": " + error.what() + '\n'; }
+    };
+    {
+        Fixture fixture;
+        testing::save_claims(fixture.project_path, load_pe(fixture.image_path),
+            {testing::unrelated_claim(load_pe(fixture.image_path), "section", Rva{0x3180})});
+        MappingService service(fixture.roots());
+        const auto opened = fixture.open(service);
+        DefineDescriptor definition;
+        definition.kind = SymbolKind::Data; definition.storage = SectionKind::Data; definition.name = "_defined";
+        definition.start = Rva{0x3080}; definition.end = 0x3090; definition.module_id = "module"; definition.section_id = "section";
+        step("define", [&] {
+            const auto draft = service.begin_draft(opened.snapshot.handle);
+            (void)service.apply_definition(draft.handle, draft.generation, definition, "Define data");
+        });
+        step("reverse", [&] {
+            RelocationPatch rejected; rejected.state = ReferenceState::Rejected;
+            const auto draft = apply(service, service.begin_draft(opened.snapshot.handle), {RelocationOperation{"ref-a", EditMode::Update, rejected}});
+            const auto saved = service.commit(opened.handle, request(draft, "claimed-edit"));
+            require(saved.status == OperationStatus::Committed, "The edit was not saved");
+            const auto undo = service.begin_reversal(opened.handle, saved.receipt_id, "Undo the edit");
+            require(service.commit(opened.handle, request(undo, "claimed-undo")).status == OperationStatus::Committed, "The reversal was not saved");
+            require(record(load_project(fixture.project_path).references, "ref-a").state == ReferenceState::Accepted, "The reversal changed nothing");
+        });
+    }
+    // The previews work on a private copy of the draft.
+    TemporaryDirectory directory;
+    const auto bytes = testing::lifecycle_switch_bytes();
+    const auto image = parse_pe(bytes);
+    const auto executable = directory.path / "image.exe";
+    write(executable, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    const std::vector<Operation> claim{testing::unrelated_claim(image, "text", Rva{0x1180})};
+    MappingService service({{directory.path}, {directory.path}, {directory.path}});
+    save_project_new(testing::lifecycle_switch_project(image), directory.path / "open");
+    save_project_new(testing::lifecycle_proved_switch_project(image), directory.path / "proved");
+    step("storage preview", [&] {
+        const auto opened = service.open_project(directory.path / "open", executable);
+        const auto draft = apply(service, service.begin_draft(opened.snapshot.handle), claim);
+        const auto preview = service.preview_switch_storage(draft.handle, draft.generation, "function", testing::lifecycle_switch_detail(image));
+        require(preview.ready, preview.refusals.empty() ? "not ready" : preview.refusals.front());
+    });
+    step("reproof preview", [&] {
+        const auto opened = service.open_project(directory.path / "proved", executable);
+        const auto draft = apply(service, service.begin_draft(opened.snapshot.handle), claim);
+        SymbolPatch renamed; renamed.name = "_renamed_switch";
+        const std::vector<SwitchStorageReproofSelection> roots{{"function", "switch-proof", testing::lifecycle_switch_detail(image)}};
+        const std::vector<Operation> prerequisites{SymbolOperation{"function", EditMode::Update, renamed}};
+        const auto preview = service.preview_switch_storage_reproof(draft.handle, draft.generation, roots, prerequisites);
+        require(preview.ready, preview.refusals.empty() ? "not ready" : preview.refusals.front());
+    });
+    require(problems.empty(), problems);
 }
 
 void duplicate_requests_and_restart()
@@ -4560,6 +4618,7 @@ int main(int argc, char** argv)
         views_generations_and_limits();
         roots_images_and_creation();
         seed_and_definition_intentions();
+        edits_of_a_section_with_a_claim_use_the_original();
         duplicate_requests_and_restart();
         external_advance_between_prepare_and_publish();
         external_same_after_is_unknown();

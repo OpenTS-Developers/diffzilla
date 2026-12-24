@@ -152,6 +152,6 @@ bool apply_weak_edit_plans(detail::RevisionEditor& editor, std::span<const WeakE
             for (const auto* plan : plans)
                 execute_weak_edit_plan(candidate, *plan, image.get(), control);
         },
-        control);
+        control, image.get());
 }
 } // namespace diffzilla::diff

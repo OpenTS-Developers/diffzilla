@@ -250,7 +250,8 @@ struct DefineResult {
     StableId symbol_id;
 };
 
-DefineResult define_project_record(ProjectEditor& editor, const DefineDescriptor& definition);
+// An edit in a section with a claim needs the original image.
+DefineResult define_project_record(ProjectEditor& editor, const DefineDescriptor& definition, const PeImage* image = nullptr);
 
 struct ReviewedFunctionDefinition {
     FunctionProposal proposal;

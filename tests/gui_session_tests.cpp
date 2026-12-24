@@ -14,6 +14,7 @@
 #include "diffzilla/seed.hpp"
 
 #include "synthetic_pe.hpp"
+#include "claim_fixture.hpp"
 #include "discovery_fixture.hpp"
 #include "post_link_mapping_fixture.hpp"
 #include "diffzilla/coff.hpp"
@@ -2622,6 +2623,68 @@ private slots:
         QCOMPARE(session.info().contribution_count, std::size_t{4});
         QCOMPARE(session.info().module_summaries.size(), qsizetype{1});
         QCOMPARE(errors.count(), 1);
+    }
+
+    void edits_of_a_section_with_a_claim_use_the_original()
+    {
+        Fixture fixture(false, 0, 1);
+        testing::save_claims(native_path(fixture.project_path), load_pe(native_path(fixture.image_path)),
+            {testing::unrelated_claim(load_pe(native_path(fixture.image_path)), "text", Rva{0x1180}),
+             testing::unrelated_claim(load_pe(native_path(fixture.image_path)), "data", Rva{0x2180})});
+        Session session;
+        QSignalSpy errors(&session, &Session::errorOccurred);
+        session.open(fixture.project_path, fixture.image_path);
+        QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && session.info().loaded, 10000);
+        QStringList failed;
+        const auto edit = [&](const char* what, const std::function<void()>& run) {
+            const auto before = session.info().generation;
+            const auto count = errors.count();
+            run();
+            if (!QTest::qWaitFor([&] { return !session.busy(); }, 10000)) failed << QString("%1: did not end").arg(what);
+            else if (errors.count() != count) failed << QString("%1: %2").arg(what, errors.back().at(0).toString());
+            else if (session.info().generation == before) failed << QString("%1: changed nothing").arg(what);
+        };
+        edit("change a target", [&] { session.rebind("ref-data", "s-array"); });
+        edit("strike out a relocation", [&] { session.decide_references({"ref-data"}, ReferenceState::Rejected); });
+        edit("delete a relocation", [&] { session.delete_reference("ref-data"); });
+        session.query_candidates({"module", {}});
+        QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && !session.candidate_page().pending, 10000);
+        QVERIFY(!session.candidate_page().rows.empty());
+        const auto pointer = session.candidate_page().rows[0].reference.id;
+        edit("make a relocation", [&] { session.decide_references({pointer}, ReferenceState::Accepted); });
+        edit("create an allocation", [&] { session.create_contribution("module", "text", Rva{0x1100}, 0x1120, SectionKind::Code, false); });
+        const auto created = [&] { session.inspect_contribution(Rva{0x1100}); };
+        created();
+        QTRY_VERIFY_WITH_TIMEOUT(!session.contribution_view().pending, 10000);
+        if (session.contribution_view().contribution) {
+            const auto id = session.contribution_view().contribution->id;
+            ContributionEdit change;
+            change.contribution_id = id; change.module_id = "module"; change.section_id = "text";
+            change.kind = SectionKind::Code; change.start = Rva{0x1100}; change.end = 0x1130;
+            edit("edit an allocation", [&] { session.update_contribution(change); });
+            edit("split an allocation", [&] { session.split_contribution(id, Rva{0x1110}); });
+            edit("merge allocations", [&] { session.merge_contribution(id); });
+            edit("delete an allocation", [&] { session.delete_contribution(id); });
+        } else failed << "no allocation to edit";
+        SymbolEdit symbol;
+        symbol.name = "_added"; symbol.contribution_id = "c-array"; symbol.rva = Rva{0x2010};
+        edit("create a symbol", [&] { session.create_symbol(symbol); });
+        const auto added = [&] {
+            session.inspect_symbol(Rva{0x2010}, {});
+            (void)QTest::qWaitFor([&] { return !session.symbol_view().pending; }, 10000);
+            return session.symbol_view().symbol ? session.symbol_view().symbol->id : StableId{};
+        }();
+        edit("delete a symbol", [&] { session.delete_symbol(added); });
+        Definition definition;
+        definition.module_id = "module"; definition.section_id = "text"; definition.name = "_defined";
+        definition.start = Rva{0x1140}; definition.end = 0x1150;
+        edit("define a function", [&] { session.define(definition); });
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join('\n')));
+        // The claim is checked and not only passed over.
+        definition.name = "_over_the_claim"; definition.start = Rva{0x1178}; definition.end = 0x1188; definition.size = 0x10;
+        session.define(definition);
+        QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && errors.count() == 1, 10000);
+        QVERIFY2(errors.at(0).at(0).toString().contains("Claim overlaps"), qPrintable(errors.at(0).at(0).toString()));
     }
 
     void allocation_removal_refuses_while_records_point_at_it()

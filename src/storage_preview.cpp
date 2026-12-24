@@ -88,7 +88,7 @@ SwitchStoragePreview preview_storage(ProjectSnapshot base, const Project& input,
                         && row[2] == result.owner_id;
                 });
             }
-        }, control);
+        }, control, &image);
         if (!prerequisites.empty())
             (void)apply_operations(candidate, prerequisites, "Switch preview reviewed prerequisites",
                 std::nullopt, &image, control);

@@ -1,5 +1,6 @@
 #include "../src/diff_weak_repair.hpp"
 #include "../src/revision_editor.hpp"
+#include "claim_fixture.hpp"
 #include "diff_data_view_fixture.hpp"
 #include "diff_emission_fixture.hpp"
 #include "diffzilla/metadata.hpp"
@@ -288,6 +289,34 @@ void protected_storage(const fs::path& root)
     d::WeakRepairRequest selected{"function", "module", "entry0", "function", symbol, 36, {}};
     refuses([&] { d::prepare_weak_repair(editor.draft(), image, object, selected); }, "function-owned storage field");
     need(!editor.can_undo() && !editor.is_dirty(), "Closed-storage refusal changed mapping/history");
+}
+// A new declaration belongs to a symbol that the function refers to, so the edit renews the proof of the function's
+// tables. The section has a claim, which needs the original for such an edit.
+void proof_in_a_section_with_a_claim(const fs::path& root)
+{
+    fs::create_directories(root);
+    auto bytes = testing::lifecycle_switch_bytes();
+    testing::put32(bytes, 0x211, 0x402000);
+    auto image = std::make_shared<const PeImage>(parse_pe(bytes));
+    auto project = testing::lifecycle_switch_project(*image);
+    project.symbols.push_back({"external", "_External", {}, {}, Rva{0x2000}, SymbolBinding::External, SymbolKind::Data});
+    project.references.push_back({"field", "allocation", Rva{0x1011}, RelocationKind::Dir32, "external", 0, Rva{0x2000}});
+    project.schema_version = 3;
+    project.required_features["function-owned-switch-storage"] = 2;
+    auto descriptor = prepare_function_switch_storage_v2(project, *image, "function", testing::lifecycle_switch_detail(*image));
+    project.extra_tables.push_back({"evidence/idrange-00000000-100000000.csv", metadata_schema(MetadataKind::Evidence).header,
+        {{"switch-proof", "function-owned-switch-storage-v2", "function", "proof-source", "1", std::move(descriptor)}}});
+    save_project_new(project, root / "project");
+    testing::save_claims(root / "project", *image, {testing::unrelated_claim(*image, "text", Rva{0x1180})});
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    const auto old = proof(editor.draft(), "switch-proof");
+    const auto object = weak_field(prepare_unit_export(editor.draft().materialize(), "module", *image).plan, "field", "_WeakExternal");
+    const auto review = d::prepare_weak_repair(editor.draft(), image, object,
+        {"function", "module", "field", "external", definition(object, "_switch"), 0x11, {}});
+    need(std::ranges::find(review.summary().refreshed_proofs, std::string("switch-proof")) != review.summary().refreshed_proofs.end(),
+         "The review does not renew the proof");
+    need(d::apply_weak_repair(editor, review, image, object), "The review changed nothing");
+    need(proof(editor.draft(), "switch-proof") != old, "The proof is not renewed");
 }
 void data_view_proof(const fs::path& root)
 {
@@ -733,6 +762,7 @@ static int run_all_as_before(int argc, char** argv)
         scalar(root / "scalar");
         signed_expression(root / "signed");
         protected_storage(root / "protected-storage");
+        proof_in_a_section_with_a_claim(root / "claim");
         data_view_proof(root / "data-view");
         folded(root / "folded");
         version_two_scalar(root / "version-two-scalar");
@@ -757,6 +787,7 @@ int main(int argc, char** argv)
         {"scalar", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); scalar(root / "scalar"); }},
         {"signed_expression", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); signed_expression(root / "signed"); }},
         {"protected_storage", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); protected_storage(root / "protected-storage"); }},
+        {"proof_in_a_section_with_a_claim", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); proof_in_a_section_with_a_claim(root / "claim"); }},
         {"data_view_proof", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); data_view_proof(root / "data-view"); }},
         {"folded", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); folded(root / "folded"); }},
         {"version_two_scalar", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); version_two_scalar(root / "version-two-scalar"); }},
