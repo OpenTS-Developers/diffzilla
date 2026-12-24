@@ -506,12 +506,27 @@ static void add_named_starts(SymbolInput& input, const ProjectReadView& model, c
 {
     if (toolchain_profile(model.toolchain()).names != NameScheme::Watcom) return;
     for (auto& reference : input.references) {
-        const auto address = led_to(input, reference, image.image_base());
+        auto address = led_to(input, reference, image.image_base());
+        // A target without a distance says itself which symbol starts there. Only the size is missing.
+        const bool target = !address && !reference.addend && reference.target_address && *reference.target_address >= image.image_base()
+            && reference.state != ReferenceState::Rejected;
+        if (target) address = static_cast<std::uint32_t>(*reference.target_address - image.image_base());
         if (!address || *address >= image.image_size()) continue;
         const auto start = listing.symbol_start_before(Rva{*address});
-        if (!start) continue;
-        for (const auto& id : listing.symbol_ids_at(*start, 1))
-            if (const auto* symbol = find(model, model.symbols(), id)) set_nearest(reference, symbol->name, *start, *address, image.image_base());
+        if (!start || (target && start->value != *address)) continue;
+        bool first = true, sized = true;
+        for (const auto& id : listing.symbol_ids_at(*start, 64)) {
+            const auto* symbol = find(model, model.symbols(), id);
+            if (!symbol) continue;
+            if (std::exchange(first, false) && !target) set_nearest(reference, symbol->name, *start, *address, image.image_base());
+            // Without a size, it can't be larger than an allocation that starts with it.
+            auto size = symbol->size;
+            if (!size)
+                if (const auto* owner = find(model, model.contributions(), symbol->contribution_id); owner && owner->rva == *start) size = owner->size;
+            sized &= size.has_value();
+            if (sized) reference.nearest_size = std::max(reference.nearest_size.value_or(0), *size);
+            else reference.nearest_size.reset();
+        }
     }
 }
 static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeImage& image, const Listing& listing,

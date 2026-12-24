@@ -348,6 +348,8 @@ struct Reference {
     // this field, and where it starts. The stored target can be a symbol further in front.
     std::string nearest_name;
     std::optional<std::uint64_t> nearest_start;
+    // The most bytes that this symbol can have, if the mapping says it. A package doesn't.
+    std::optional<std::uint64_t> nearest_size;
     // Of the original, without a stored relocation: the executable has a base relocation at this field, or it is the operand
     // of a call or jump. Only in a project with a Watcom compiler. Other fields are read as addresses because of their value.
     bool address_in_image = false;

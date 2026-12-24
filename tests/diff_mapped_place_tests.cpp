@@ -32,7 +32,7 @@ ProjectSymbol variable(std::string name, std::uint32_t rva, SymbolBinding bindin
     return {name, name, {}, {}, Rva{rva}, binding, SymbolKind::Data};
 }
 enum class From { NamesList, StoredRelocation, Package, ProposedRelocation, RejectedRelocation, Module };
-constexpr std::initializer_list<unsigned> load = {0xa1}, load_byte = {0xa0}, load_indexed = {0x8b, 0x80}, lea = {0x8d, 0x05};
+constexpr std::initializer_list<unsigned> load = {0xa1}, load_byte = {0xa0}, load_indexed = {0x8b, 0x80}, load_byte_indexed = {0x8a, 0x80}, lea = {0x8d, 0x05}, lea_indexed = {0x8d, 0x80};
 struct Case {
     std::uint32_t address = place + 5;
     std::vector<ProjectSymbol> symbols{variable("handler", place), variable("font", place + 8)};
@@ -169,6 +169,41 @@ void the_start_of_another_symbol_needs_a_reason()
     c.symbols[1].rva = Rva{place + 5};
     c.distance = 0;
     both(c, true, "two names of one place differ");
+}
+void an_array_in_front_of_which_a_small_variable_is_matches_with_a_register()
+{
+    Case c;
+    c.symbols = {variable("handler", place + 4), variable("font", place + 8)};
+    c.address = place + 4;
+    c.distance = -4;
+    c.opcode = load_indexed;
+    both(c, false, "[eax+font-4] matches handler, whose size is unknown");
+    c.symbols[0].size = 4;
+    for (const auto from : {From::NamesList, From::StoredRelocation}) {
+        const auto result = compared(c, from);
+        require(same(result), "[eax+font-4] differs, although handler has only the 4 bytes that the operand reads");
+        require(text(*result.rows.at(0).target).find("handler") != std::string::npos && text(*result.rows.at(0).base).find("font-0x4") != std::string::npos,
+                "the row does not show both readings");
+        require(std::ranges::any_of(result.annotations, [](const auto& note) { return note.message.starts_with("1 operand matches by its address"); }),
+                "the result does not say that the address decided");
+    }
+    require(!same(compared(c, From::Package)), "a package has the size of a symbol that it doesn't own");
+    // Any of the four bytes can be the one that the original means.
+    c.opcode = load_byte_indexed;
+    both(c, false, "a byte of handler matches");
+    c.opcode = lea_indexed;
+    both(c, false, "lea with a register matches");
+    c.opcode = load_indexed;
+    c.address = place + 5;
+    both(c, false, "another address matches");
+    // The array is in front of the small variable.
+    c = {};
+    c.symbols = {variable("handler", place + 8), variable("font", place)};
+    c.symbols[0].size = 4;
+    c.address = place + 8;
+    c.distance = 8;
+    c.opcode = load_indexed;
+    both(c, false, "[eax+font+8] matches handler");
 }
 void a_place_past_another_symbol_differs()
 {
@@ -371,6 +406,7 @@ int main(int argc, char** argv)
         {"a_call_to_code_without_a_name_says_so", a_call_to_code_without_a_name_says_so},
         {"a_distance_in_front_of_a_symbol_matches", a_distance_in_front_of_a_symbol_matches},
         {"a_place_past_another_symbol_differs", a_place_past_another_symbol_differs},
+        {"an_array_in_front_of_which_a_small_variable_is_matches_with_a_register", an_array_in_front_of_which_a_small_variable_is_matches_with_a_register},
         {"another_address_differs", another_address_differs},
         {"another_compiler_compares_names", another_compiler_compares_names},
         {"table_entries_and_calls_follow_the_same_rule", table_entries_and_calls_follow_the_same_rule},

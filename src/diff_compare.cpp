@@ -1740,7 +1740,8 @@ bool seh_mapping_cause(const Argument& a, const Argument& b, std::string_view to
 enum class MappedPlace { None, Same, Named };
 // Whether your symbol, at its place in the mapping, and its distance give the address in the original. Named: they do, but
 // another symbol starts there or in between, so the original may mean that one.
-MappedPlace mapped_place(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target, const CompareOptions& options)
+// `operand_bytes` is what the operand reads at the address, and `indexed_bytes` what it reads at the address plus a register.
+MappedPlace mapped_place(const Reference* l, const Reference* r, unsigned operand_bytes, unsigned indexed_bytes, const SymbolInput& target, const CompareOptions& options)
 {
     if (!l || !r || !options.criteria.name || l->state != ReferenceState::Accepted || r->state != ReferenceState::Accepted
         || l->type != r->type || (l->type != 6 && l->type != 20)
@@ -1764,7 +1765,16 @@ MappedPlace mapped_place(const Reference* l, const Reference* r, unsigned operan
         return *l->nearest_start > *r->mapped_address ? MappedPlace::Named : MappedPlace::Same;
     }
     // The operand reaches your symbol, so it reads that and not only what is in front of it.
-    return r->addend < 0 && -r->addend < std::int64_t{operand_bytes} ? MappedPlace::Same : MappedPlace::Named;
+    if (r->addend < 0 && -r->addend < std::int64_t{operand_bytes}) return MappedPlace::Same;
+    // A register can't select a part of a symbol that the operand reads whole. So this is an array that starts at another index.
+    if (r->addend < 0 && indexed_bytes && (l->nearest_start ? l->nearest_start == address : !l->addend && l->target_address == address) && l->nearest_size && *l->nearest_size && *l->nearest_size <= indexed_bytes)
+        return MappedPlace::Same;
+    return MappedPlace::Named;
+}
+MappedPlace operand_place(const Argument& l, const Argument& r, const SymbolInput& target, const CompareOptions& options)
+{
+    const unsigned bytes = l.read_bytes == r.read_bytes && l.place_bytes == r.place_bytes ? l.read_bytes : 0;
+    return mapped_place(l.reference, r.reference, l.place_bytes ? bytes : 0, l.place_bytes ? 0 : bytes, target, options);
 }
 // The rows show both readings.
 void note_mapped_places(Result& result, std::size_t count)
@@ -2439,7 +2449,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if (constant) result.unnamed_links.push_back(*constant);
             else if (contents && result.annotations.size() < 256)
                 result.annotations.push_back({"Field at +" + hex(offset) + ": " + contents_cause(*l, *contents)});
-            const auto place = overlaps ? MappedPlace::None : mapped_place(l, r, 0, target, options);
+            const auto place = overlaps ? MappedPlace::None : mapped_place(l, r, 0, 0, target, options);
             const bool by_name = l && r && !overlaps && reference_equal(*l, *r, options.criteria)
                 && !(options.criteria.name && numbered_contents_differ(*l, *r, 0));
             const bool same = constant || by_name || place == MappedPlace::Same;
@@ -2782,7 +2792,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second;
             }
             if(same_branch_place(l,r,options.criteria))return true;
-            if(mapped_place(l.reference,r.reference,l.place_bytes==r.place_bytes ? l.place_bytes : 0,target,options)==MappedPlace::Same)return true;
+            if(operand_place(l,r,target,options)==MappedPlace::Same)return true;
             if(options.criteria.name)
                 if(const auto* match=same_unnamed_data(l.reference,r.reference,r.read_bytes,target))
                     return !disordered.contains({match->section,match->offset});
@@ -2863,7 +2873,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                         if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                     }
                 if(l.reference && r.reference && !(l.branch && r.branch)) {
-                    const auto place=mapped_place(l.reference,r.reference,l.place_bytes==r.place_bytes ? l.place_bytes : 0,target,options);
+                    const auto place=operand_place(l,r,target,options);
                     if(equal && place==MappedPlace::Same)mapped_places+=!reference_equal(*l.reference,*r.reference,options.criteria);
                     else if(!same_payload && place==MappedPlace::Named) {
                         row.causes.push_back(mapped_place_cause(*l.reference,*r.reference));
