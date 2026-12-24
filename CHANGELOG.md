@@ -43,8 +43,8 @@
 - A reference to an external that your object doesn't define no longer matches a static that a module owns in the mapping, because the linker could not connect the two. This applies to all compilers and can lower a strict score. If the symbol is not a static in the original, set its binding to **External**. If it is one, your object needs its own.
 - A static of your object matches a symbol of the mapping by name only when nothing speaks against it. Before, these could all show 100%. This applies to all compilers, and saved results are compared again once after the update.
   - No module owns the symbol, and another of your objects has a different static with that name: functions and data that refer to it are now **incomplete** in an image report, and the row says which objects have one.
-  - The mapping has several symbols with that name that can be the static: also **incomplete**, in every comparison.
-  - A module owns the symbol, and your object is not that module's: a function without a module now differs in an image report.
+  - The mapping has several symbols with that name and without a module: also **incomplete**, in every comparison.
+  - A module owns the symbol, and your object is certainly not that module's: a function without a module now differs in an image report. The row says what to check. Inline functions and statics that the linker can fold still match, with a note in **View > Details**.
 
   Give the symbol and the functions that use it their modules to settle it. **Create module** still offers these functions. A comparison of one symbol, a project report and an image report without all objects can't check your other objects, and **View > Details** says so. A comparison with a package can't check it either.
 

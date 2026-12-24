@@ -95,15 +95,17 @@ This page describes how comparisons treat special inputs: compiler preimages, ex
   |---|---|---|
   | One symbol without a module | No other object has a static with that name | Matches |
   | One symbol without a module | Another object has one too | Incomplete. At most one of them is the symbol. The row says which objects have one |
-  | Several symbols that can be the static | Any | Incomplete |
+  | Several symbols without a module | Any | Incomplete |
   | A symbol of the module of this object | Any | Matches |
-  | A symbol of a module with another object | Any | A function without a module differs, as a function of another module does |
-  | A symbol of a module whose object is not in the report | Any | Matches, and **View > Details** says that the object of the module is not known |
+  | A symbol of another module | Your object is the object of a different module, or the report has the object of that module | Differs |
+  | A symbol of a module | Neither of these is known | Matches, and **View > Details** says that nothing shows which static it is |
 
-  - Give the symbol and the functions that use it their modules to settle an incomplete row. With a module for the symbol only, the functions of other objects that use their own static differ.
+  - Give the symbol and the functions that use it their modules to settle an incomplete row. With a module for the symbol only, the functions of other objects that use their own static differ. When a row differs although the static is the right one, check the module of the symbol, the modules of the functions, and the object paths of these modules.
+  - The linker keeps one copy of an inline function, and that copy uses the static of the object that it came from. So your copy matches in every object that has one, and **View > Details** says that the static can be the one of another object.
+  - A static in a COMDAT, such as a static function that was compiled with `/Gy`, can be folded with an equal one of another object. In a function without a module it never differs only because the symbol has another module. **View > Details** says so, but the comparison doesn't check whether the two are equal. The row of the static itself shows that.
   - A row is incomplete for this reason only when everything else matches. **Create module** still offers its function, because everything in it was compared. The report marks the row with `unproved_static`.
-  - A copy of the same object is no other object. Neither is an object with the same static function in a COMDAT, with equal bytes and relocations to externals only, because the linker can fold the two. Statics in a COMDAT of an external don't count, because the linker keeps one copy.
-  - Compiler-numbered names such as `$SG12` are compared by their contents, so this doesn't apply to them when both sides have contents to compare.
+  - For a symbol without a module, a copy of the same object is no other object. Neither is an object with the same static function in a COMDAT, with equal bytes and relocations to externals only. Statics that go with an inline function don't count, because the linker keeps one copy.
+  - Compiler-numbered data such as `$SG12` is compared by its contents, so this doesn't apply to it when both sides have contents to compare. A call to compiler-numbered code such as `_$E7` isn't compared by contents: look at the row of that code.
   - A comparison of one symbol, a project report, and an image report that doesn't have all objects of the folder can't check the other objects. They show the match, and **View > Details** says that this wasn't checked. A package of a project with a Microsoft compiler doesn't list the symbols without a module, so a comparison with it doesn't say so.
 - **A symbol and a distance.** Watcom can read a variable from an address in front of it, such as `mov eax, [_height-3]` and a shift for one byte, or start an array at another index. The original has only the address, so the mapping reads it from the symbol before, as `_handler+0x5`. In a project with a Watcom compiler, such an operand matches when the mapped address of your symbol plus the distance is exactly the address in the original. The row shows both readings, and **View > Details** gives the number of such operands. These rules apply:
   - The mapping has one symbol with that name. When a module owns the symbol, a static of your object has to be in the same module, and any other reference needs a symbol that is not static. When no module owns it, a static of your object matches only if no other object of the image report has a static with that name. A comparison of one symbol, or an image report that doesn't have all objects of the folder, can't check that, and **View > Details** says so.
