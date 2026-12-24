@@ -119,7 +119,17 @@ struct ImageDiffFrame {
     std::string source_retention_problem;
     // The report of the last comparison with every object, while this one shows earlier results for some.
     std::optional<QJsonObject> complete_document;
+    // Last scores of missing objects whose symbol the mapping no longer has, or another object defines now, with
+    // their list on the Object page. They come back when the mapping edit is undone.
+    struct SetAsideRow {
+        QJsonObject row;
+        QString group;
+    };
+    std::vector<SetAsideRow> set_aside;
 };
+// The object to build before a comparison can complete the totals, as the start of a sentence: "one/item.obj is
+// missing. Build it". Empty when no object is missing or unreadable, or while one is being written.
+QString build_missing_object(const ImageDiffFrame&);
 // The row of this frame that shows the same symbol of the object at path and member as `old`, or -1. A rebuild
 // that adds or removes an earlier symbol moves the symbol's index in the COFF symbol table, and with it the row
 // identity, so a failed identity match looks the symbol up again by its name. Of several rows with the name it

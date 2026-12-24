@@ -329,6 +329,29 @@ void writing_object_uses_its_settings(const fs::path& root)
     need(!report.unreadable && json.at("inputs").empty() && output_reads == 0,
          "An object being written was read, compared, or reported as unreadable");
 }
+// Whether a Not in the original mark still applies is unknown while its object is missing or cannot be read.
+void mark_of_an_unread_object_is_not_called_unused(const fs::path& root)
+{
+    testing::DiffFixture fixture(root, true);
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(fixture.object_path, objects / "unit.obj");
+    detail::RevisionEditor editor(load_project_snapshot(fixture.root));
+    editor.update_diff_configuration("Mark a symbol", parse_diff_configuration(
+        {{"diff.toml", "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='unit.obj'\n"},
+         {"diff/own.csv", "id,object,symbol,note\nmark,object:unit.obj,no_such_symbol,Test mark\n"}}));
+    const auto image = load_pe(fixture.image_path);
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.expected_objects = {"unit.obj"};
+    const auto unused = [&] { return Json::parse(d::image_mode_report(editor.draft(), image, options).json).at("unused_own").size(); };
+    need(unused() == 1, "A mark for a symbol that is not in its object was not reported");
+    std::ofstream(objects / "unit.obj", std::ios::trunc) << "not an object";
+    fs::last_write_time(objects / "unit.obj", fs::file_time_type::clock::now() - std::chrono::hours(1));
+    need(unused() == 0, "The mark of an unreadable object was called unused");
+    fs::remove(objects / "unit.obj");
+    need(unused() == 0, "The mark of a missing object was called unused");
+}
 // A compiler that closes an object and pauses before finishing it leaves a file that does not parse. Written
 // recently, it waits as one still being written; once old, it is refused.
 void half_written_object_waits_while_recent(const fs::path& root)
@@ -2106,6 +2129,7 @@ int main(int argc, char** argv)
         {"archive_context_inventory", [] { ::diffzilla::test::TempDir root; archive_context_inventory(root.path()); }},
         {"actual_lru_and_evicted_collect", [] { ::diffzilla::test::TempDir root; actual_lru_and_evicted_collect(root.path()); }},
         {"configured_root_identity", [] { ::diffzilla::test::TempDir root; configured_root_identity(root.path()); }},
+        {"mark_of_an_unread_object_is_not_called_unused", [] { ::diffzilla::test::TempDir root; mark_of_an_unread_object_is_not_called_unused(root.path()); }},
         {"writing_object_uses_its_settings", [] { ::diffzilla::test::TempDir root; writing_object_uses_its_settings(root.path()); }},
         {"half_written_object_waits_while_recent", [] { ::diffzilla::test::TempDir root; half_written_object_waits_while_recent(root.path()); }},
         {"retry_writing_keeps_settings_for_other_locked_objects", [] { ::diffzilla::test::TempDir root; retry_writing_keeps_settings_for_other_locked_objects(root.path()); }},

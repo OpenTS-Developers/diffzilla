@@ -557,7 +557,11 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
 {
     diffzilla::detail::task_checkpoint(&control);
     ProjectRunTimer stage(times, "frame parse");
-    if (use_previous_document) frame.document = previous->document;
+    frame.set_aside.clear();
+    if (use_previous_document) {
+        frame.document = previous->document;
+        frame.set_aside = previous->set_aside;
+    }
     else {
         QJsonParseError error;
         const auto bytes = report.json_bytes();
@@ -658,20 +662,40 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
                 mapped.insert(text(symbol.id), &symbol);
             QSet<QString> shown;
             QHash<qsizetype, qsizetype> row_indices;
-            for (qsizetype n = 0; n < previous->symbols.size(); ++n) {
+            const std::array groups{"code", "data", "no_pair", "not_in_original"};
+            // The list of each earlier row, to put it back there if it is set aside.
+            QHash<qsizetype, QString> group_of;
+            for (const auto& value : previous->document["inputs"].toArray())
+                if (const auto input = value.toObject(); shows_earlier(input["path"].toString())) {
+                    const auto lists = input["figures"].toObject()["workspace"].toObject();
+                    for (const auto* group : groups)
+                        for (const auto& index : lists[group].toObject()["rows"].toArray())
+                            group_of.insert(index.toInteger(), group);
+                }
+            // Rows set aside before come back once the mapping has their symbol again.
+            QHash<QPair<QString, QString>, QHash<QString, std::vector<qsizetype>>> restored;
+            const auto earlier_rows = previous->symbols.size();
+            for (qsizetype n = 0; n < earlier_rows + std::ssize(previous->set_aside); ++n) {
                 diffzilla::detail::task_checkpoint(&control);
-                auto row = previous->symbols.at(n).toObject();
+                const auto* aside = n < earlier_rows ? nullptr : &previous->set_aside[static_cast<std::size_t>(n - earlier_rows)];
+                auto row = aside ? aside->row : previous->symbols.at(n).toObject();
                 const auto path = row["input"].toString();
                 if (!shows_earlier(path)) continue;
+                const auto group = aside ? aside->group : group_of.value(n);
                 mark(row, reasons.value(path));
                 const auto symbol = row["symbol_id"].toString();
                 if (!symbol.isEmpty()) {
                     // The mapping no longer has the symbol, or another object defines it now.
                     const auto original = mapped.constFind(symbol);
-                    if (original == mapped.cend() || (defined.contains(symbol) && !defined_before.contains(symbol))) continue;
+                    if (original == mapped.cend() || (defined.contains(symbol) && (aside || !defined_before.contains(symbol)))) {
+                        frame.set_aside.push_back({row, group});
+                        continue;
+                    }
                     row["original_name"] = text((*original)->name);
                     if ((*original)->rva) row["original_rva"] = static_cast<qint64>((*original)->rva->value);
                 }
+                if (aside && !group.isEmpty())
+                    restored[{path, row["member_identity"].toString()}][group].push_back(n);
                 if (const auto at = symbol.isEmpty() ? absent.end() : absent.find(symbol); at != absent.end()) {
                     row_indices.insert(n, *at);
                     retained_rows.push_back(*at);
@@ -700,17 +724,21 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
                 retained.insert(path);
                 mark(input, reasons.value(path));
                 auto figures = input["figures"].toObject();
-                auto groups = figures["workspace"].toObject();
-                for (const auto* group : {"code", "data", "no_pair", "not_in_original"}) {
-                    auto section = groups[group].toObject();
+                auto lists = figures["workspace"].toObject();
+                const auto back = restored.value({path, input["member_identity"].toString()});
+                for (const auto* group : groups) {
+                    auto section = lists[group].toObject();
                     QJsonArray indices;
                     for (const auto& index : section["rows"].toArray())
                         if (const auto at = row_indices.constFind(index.toInteger()); at != row_indices.cend())
                             indices.append(*at);
+                    for (const auto index : back.value(group))
+                        if (const auto at = row_indices.constFind(index); at != row_indices.cend())
+                            indices.append(*at);
                     section["rows"] = indices;
-                    groups[group] = section;
+                    lists[group] = section;
                 }
-                figures["workspace"] = groups;
+                figures["workspace"] = lists;
                 input["figures"] = figures;
                 retained_inputs.insert({path, input["member_identity"].toString()}, input);
                 modules.insert(input["module_id"].toString());
@@ -2515,6 +2543,16 @@ bool lost_pair(const QJsonObject& old, const QJsonObject& now)
 bool input_being_written(const QJsonObject& pending)
 {
     return !pending["missing"].toBool() && !pending["unreadable"].toBool();
+}
+QString build_missing_object(const ImageDiffFrame& frame)
+{
+    const auto pending = frame.document["writing_inputs"].toArray();
+    if (pending.isEmpty() || std::ranges::any_of(pending, [](const auto& value) { return input_being_written(value.toObject()); }))
+        return {};
+    if (pending.size() > 1)
+        return QString("%1 objects are missing or could not be read. Build them").arg(pending.size());
+    const auto item = pending.first().toObject();
+    return item["path"].toString() + (item["missing"].toBool() ? " is missing. Build it" : " could not be read. Build it");
 }
 QString input_problem_label(const QJsonObject& facts)
 {

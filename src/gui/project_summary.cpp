@@ -93,7 +93,13 @@ struct ListRow
 {
     QString name, object, symbol, member;
     double now, was;
+    bool out_of_date = false;
 };
+bool row_matches(const QJsonObject &row, const QString &symbol)
+{
+    return row["symbol_id"] == symbol || "name:" + row["name"].toString() == symbol ||
+           "address:" + QString::number(row["captured_target_rva"].toInteger(-1)) == symbol;
+}
 void keep_five(std::vector<ListRow> &list, ListRow row, double ListRow::*score)
 {
     const auto at = std::ranges::lower_bound(list, row,
@@ -198,9 +204,8 @@ void gather_figures(SummaryFigures &result, const ImageDiffFrame &frame, const Q
                     }
                 }
         }
-        if (out_of_date)
-            continue;
-        for (const auto &delta : figures["changes_since_last_build"].toArray())
+        const auto deltas = out_of_date ? QJsonArray{} : figures["changes_since_last_build"].toArray();
+        for (const auto &delta : deltas)
         {
             const auto change = delta.toObject();
             const auto now = change["now"], was = change["was"];
@@ -208,14 +213,27 @@ void gather_figures(SummaryFigures &result, const ImageDiffFrame &frame, const Q
                 keep_five(worse, {change["name"].toString(), path, change["symbol"].toString(), member,
                                   now.toDouble() - was.toDouble(), was.toDouble()}, &ListRow::now);
         }
+        // A comparison replaces the scores of an object that changed on disk. One that is missing has only these.
+        if (out_of_date && !retained_result)
+            continue;
         for (const auto &candidate_value : figures["closest_to_done"].toArray())
         {
             const auto candidate = candidate_value.toObject();
             const auto match = candidate["match"].toDouble();
             if (match <= 0 || match >= 100)
                 continue;
-            keep_five(closest, {candidate["name"].toString(), path, candidate["symbol"].toString(), member,
-                                -match, 0}, &ListRow::now);
+            const auto symbol = candidate["symbol"].toString();
+            // The mapping can lose a symbol, or another object can define it, after the last score of a missing object.
+            if (retained_result)
+            {
+                const auto rows = frame.object_rows.constFind({path, member});
+                if (rows == frame.object_rows.cend() || std::ranges::none_of(*rows, [&](auto index) {
+                        return row_matches(frame.symbols[index].toObject(), symbol);
+                    }))
+                    continue;
+            }
+            keep_five(closest, {candidate["name"].toString(), path, symbol, member, -match, 0, retained_result},
+                      &ListRow::now);
         }
     }
     result.objects_without_module = current.without_module;
@@ -582,8 +600,11 @@ void ProjectSummary::present_figures(const SummaryFigures &result, const ImageDi
                      QString("\nData not in any object %1  ·  No pair %2  ·  COMDATs %3 (counted once)  ·  COMDAT copies in objects %4")
                          .arg(known ? QString::number(known->data) : QString("–"))
                          .arg(current.no_pair).arg(current.comdats).arg(extra_comdat_rows));
+    const auto build = build_missing_object(frame);
     legend_->setToolTip(counted ? QString{}
+        : known && !build.isEmpty() ? "Not in any object is the last count. " + build + " to count these symbols."
         : known ? QString("Not in any object is the last count. An object is being written, so this comparison could not count these symbols.")
+        : !build.isEmpty() ? build + " to count these symbols."
                 : QString("The count needs a complete project comparison. Choose Compare everything to count these symbols."));
     bar_->figures = current;
     bar_->update();
@@ -630,6 +651,8 @@ void ProjectSummary::present_figures(const SummaryFigures &result, const ImageDi
             auto label = entry.name + "  ·  " + entry.object + "  ·  " + percent(score, 100);
             if (n == 0)
                 label += QString(" (was %1)").arg(percent(entry.was, 100));
+            if (entry.out_of_date)
+                label += "  ·  out of date";
             auto *item = new QListWidgetItem(label, list);
             const QStringList identity{entry.object, entry.member, entry.symbol};
             item->setData(Qt::UserRole + 1, identity);
@@ -640,9 +663,7 @@ void ProjectSummary::present_figures(const SummaryFigures &result, const ImageDi
             for (const auto index : indices)
             {
                 const auto row = frame.symbols[index].toObject();
-                if (row["symbol_id"] != entry.symbol &&
-                    "name:" + row["name"].toString() != entry.symbol &&
-                    "address:" + QString::number(row["captured_target_rva"].toInteger(-1)) != entry.symbol)
+                if (!row_matches(row, entry.symbol))
                     continue;
                 item->setData(Qt::UserRole, row);
                 break;

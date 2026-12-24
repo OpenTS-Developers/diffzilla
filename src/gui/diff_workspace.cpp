@@ -3798,7 +3798,10 @@ void DiffWorkspace::update_score_availability()
     }
     if (score_problem.isEmpty() && project_->project_scores_out_of_date()) {
         project_only_stale = true;
-        score_problem = "Choose Compare everything to update project totals and coverage.";
+        const auto shown = current_object_frame();
+        const auto build = shown ? build_missing_object(*shown) : QString{};
+        score_problem = build.isEmpty() ? QString("Choose Compare everything to update project totals and coverage.")
+                                        : build + ", then choose Compare everything to update project totals and coverage.";
     }
     const bool score_changed = model_->score_problem() != score_problem ||
         model_->project_only_stale() != project_only_stale;
@@ -4203,7 +4206,9 @@ void DiffWorkspace::refresh_tabs()
     project_tabs_->setTabText(MissingTab, missing["count"].isDouble()
                                      ? QString("Not in any object (%1)").arg(missing["count"].toInteger())
                                      : QString("Not in any object (\u2013)"));
+    const auto build = build_missing_object(*current);
     project_tabs_->setTabToolTip(MissingTab, missing["count"].isDouble() ? QString{}
+        : !build.isEmpty() ? build + " to count these symbols."
         : QString("The count needs a complete project comparison. Choose Compare everything to count these symbols."));
     QJsonArray no_pair_rows;
     for (qsizetype n = 0; n < current->symbols.size(); ++n)
@@ -4249,6 +4254,7 @@ void DiffWorkspace::refresh_tabs()
         model->replace(missing["ranges"].toArray());
         ranges->setToolTip(missing["ranges_complete"].toBool()
                                ? QString{}
+                               : !build.isEmpty() ? "Ranges are not complete. " + build + " to update them."
                                : QString("Ranges are not complete. Choose Compare everything to count what is missing."));
     }
 }

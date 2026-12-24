@@ -5638,8 +5638,19 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if(row.value("state",std::string{})=="unpaired")--counts["unpaired"];
         if(row.value("effective_state",std::string{})=="unpaired")--effective_counts["unpaired"];
     }
+    // Nothing says whether a mark still applies while its object cannot be read.
+    std::vector<std::string> unread_objects;
+    if (!own_marks.empty() && options.rebuilt_root)
+        for(const auto* list:{&captured_inputs->writing,&captured_inputs->rejected})
+            for(const auto& pending:*list)
+                unread_objects.push_back(object_key(object_identity(model,resolve_settings_path(*options.rebuilt_root,pending.at("path").get<std::string>())),std::nullopt));
+    const auto unread_mark=[&](const DiffOwn& mark) {
+        return std::ranges::any_of(unread_objects,[&](const std::string& key) {
+            return mark.object.starts_with(key) && (mark.object.size()==key.size() || mark.object[key.size()]=='|');
+        });
+    };
     Json unused_own=Json::array();
-    if (!options.focus_object) for(const auto& mark:model.diff_configuration().own())if(!used_own.contains(mark.id))
+    if (!options.focus_object) for(const auto& mark:model.diff_configuration().own())if(!used_own.contains(mark.id) && !unread_mark(mark))
         unused_own.push_back({{"id",mark.id},{"object",mark.object},{"symbol",mark.symbol},{"note",mark.note}});
 
     finish_detail("detail own decisions");

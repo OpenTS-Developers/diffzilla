@@ -12,6 +12,7 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QLabel>
+#include <QListWidget>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -548,6 +549,17 @@ class GuiFailedBuildTests final : public QObject
             f.settle();
             QVERIFY(f.find<QLabel>("summaryOutOfDate")->text().contains("Totals include one object with scores out of date."));
             QCOMPARE(f.find<QLabel>("imageDiffCountChip_missing_inputs")->text(), QString("1 object missing"));
+            // Its function is still one of those closest to done, and another comparison is not what it needs.
+            const auto* closest = f.find<QListWidget>("summaryClosest");
+            QStringList listed;
+            for (int n = 0; n < closest->count(); ++n)
+                listed << closest->item(n)->text();
+            QCOMPARE(listed.filter("one/item.obj").size(), 1);
+            QVERIFY2(listed.filter("one/item.obj").first().startsWith("Entry  ·  ") &&
+                         listed.filter("one/item.obj").first().endsWith("%  ·  out of date"), qPrintable(listed.join('\n')));
+            QCOMPARE(f.find<QTableView>("workspaceMissingRanges")->toolTip(),
+                     QString("Ranges are not complete. one/item.obj is missing. Build it to update them."));
+            f.capture("closest");
         });
     }
     void a_symbol_removed_from_the_mapping_leaves_a_missing_object()
@@ -559,11 +571,30 @@ class GuiFailedBuildTests final : public QObject
             f.failing();
             f.build(Button::Header);
             f.settle();
+            const auto before = f.row("Entry");
+            const auto counts = f.workspace_counts();
+            const auto measured = f.summary()["measured"];
+            QVERIFY(before["strict_percent"].isDouble());
             f.context->session().delete_symbol("entry");
             f.settle();
+            f.refresh();
             QVERIFY(f.row("Entry").isEmpty());
             f.require_place("symbol removed");
             QVERIFY2(f.banner().contains("The mapping no longer has this symbol."), qPrintable(f.banner()));
+            // Another comparison without the symbol does not lose its last score.
+            f.context->session().undo();
+            f.settle();
+            QCOMPARE(f.row("Entry")["strict_percent"], before["strict_percent"]);
+            QVERIFY(f.row("Entry")["missing"].toBool());
+            QCOMPARE(f.workspace_counts(), counts);
+            QCOMPARE(f.summary()["measured"], measured);
+            int in_object = 0;
+            for (const auto& value : f.window->frame()->document["inputs"].toArray())
+                if (const auto input = value.toObject(); input["path"].toString() == f.name())
+                    for (const auto& index : input["figures"].toObject()["workspace"].toObject()["code"].toObject()["rows"].toArray())
+                        in_object += f.window->frame()->symbols[index.toInteger()].toObject()["name"] == "Entry";
+            QCOMPARE(in_object, 1);
+            f.require_place("deletion undone");
         });
     }
     void a_refresh_after_a_failed_build_drops_what_was_missing_before()
