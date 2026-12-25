@@ -93,6 +93,12 @@ function(diffzilla_apply_pch)
         if(target MATCHES "^diffzilla_pch_")
             continue()
         endif()
+        # With CMake 3.31, a target that reuses the header but compiles nothing with it writes its debug
+        # information into the provider's PDB, and programs that link the header can then fail (LNK1103).
+        get_target_property(disabled ${target} DISABLE_PRECOMPILE_HEADERS)
+        if(disabled)
+            continue()
+        endif()
         # Own /bigobj or debug-information options differ from the provider's. A reused header compiled
         # without a PDB also makes MSBuild delete the shared .pch when such a target starts.
         get_target_property(options ${target} COMPILE_OPTIONS)

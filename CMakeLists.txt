@@ -168,7 +168,7 @@ add_custom_target(diffzilla_build_info
     VERBATIM)
 add_library(diffzilla_version OBJECT src/build_version.cpp)
 target_compile_features(diffzilla_version PRIVATE cxx_std_20)
-set_source_files_properties(src/build_version.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+set_target_properties(diffzilla_version PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
 add_dependencies(diffzilla_version diffzilla_build_info)
 target_include_directories(diffzilla_version PRIVATE "${PROJECT_BINARY_DIR}/generated")
 diffzilla_warnings(diffzilla_version)
