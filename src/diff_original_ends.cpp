@@ -41,7 +41,7 @@ struct Flow {
     std::shared_ptr<const FunctionProposal> code;
     bool computed = false;       // It has a jump whose targets are unknown.
     bool jumps_next = false;     // It jumps to the next function or into it, or behind it to a place where no function starts.
-    bool goes_on = false;        // It jumps to code behind the next function's start that the next function doesn't reach.
+    bool goes_on = false;        // It jumps to code behind a function's start that the function there doesn't reach.
     std::uint64_t next_end = 0;  // The function start behind the next function.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> behind; // Where else its code can be, up to a name.
     bool runs_into_next = false; // The next function starts at the asked end, and this one runs into it.
@@ -570,29 +570,16 @@ private:
         return std::ranges::binary_search(code.executable, rva, {}, [](const DiscoverySpan& span) { return span.start.value; });
     }
 
-    // Whether a place behind the next function is in one without a name: a call from elsewhere leads to its start, and its
-    // code gets to the place.
-    bool in_unnamed_function(const Gap& gap, const Flow& flow, std::uint32_t target) const
+    // Whether a place behind a name is in a function without a name: a call from elsewhere leads to its start, and its code
+    // gets to the place.
+    bool in_unnamed_function(const Gap& gap, const Flow& flow, std::uint32_t name, std::uint32_t target) const
     {
         const auto calls = reached_.calls();
         for (auto at = std::ranges::upper_bound(calls, target, {}, &detail::ReachedCode::Transfer::target); at != calls.begin();) {
-            if ((--at)->target <= gap.next.entry) return false;
+            if ((--at)->target <= name) return false;
             if (at->source < gap.begin || at->source >= flow.next_end) return executes(*index_.discover(image_, Rva{at->target}, control_), target);
         }
         return false;
-    }
-
-    // Where code of the function can start behind a name in front of a place that it jumps to. The code of a function that
-    // starts at the name is no part of it, if neither of them gets into the other.
-    std::uint32_t behind_function(const Flow& flow, std::uint32_t name, std::uint32_t target) const
-    {
-        if (executes(*flow.code, name)) return name;
-        const auto code = index_.discover(image_, Rva{name}, control_);
-        if (executes(*code, target)) return name;
-        std::uint64_t end = name;
-        for (const auto& span : code->executable) // In order of their addresses.
-            if (span.start.value <= end && span.end > end) end = span.end;
-        return end > target ? name : static_cast<std::uint32_t>(end);
     }
 
     // Looks at the places at or behind the next function's start that the function jumps to.
@@ -604,15 +591,16 @@ private:
             const auto target = edge.target.value;
             if ((edge.kind != DiscoveryEdgeKind::Branch && edge.kind != DiscoveryEdgeKind::Table) || target < gap.next.entry) continue;
             // The names behind the next one can be in this function too. Only a function's start is no part of it.
-            const auto name = std::ranges::upper_bound(entries_, target);
+            const auto end = std::ranges::upper_bound(entries_, target);
+            const auto name = *std::prev(end);
             if (target < flow.next_end) flow.jumps_next = true;
-            else if (*std::prev(name) != target) {
+            else if (name != target) {
                 flow.jumps_next = true;
-                flow.behind.emplace_back(behind_function(flow, *std::prev(name), target), name == entries_.end() ? ~std::uint64_t{0} : *name);
+                flow.behind.emplace_back(name, end == entries_.end() ? ~std::uint64_t{0} : *end);
             }
             // Watcom functions share code. But if the function there doesn't reach it, it can only belong to this one.
-            if (target > gap.next.entry && target < flow.next_end && !executes(*index_.discover(image_, Rva{gap.next.entry}, control_), target)
-                && !in_unnamed_function(gap, flow, target)) flow.goes_on = true;
+            if (name != target && !executes(*index_.discover(image_, Rva{name}, control_), target) && !in_unnamed_function(gap, flow, name, target))
+                flow.goes_on = true;
         }
     }
 

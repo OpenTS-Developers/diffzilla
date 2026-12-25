@@ -4169,13 +4169,18 @@ TEST_CASE(a_call_from_a_name_that_the_function_jumps_into_can_be_its_own)
     ends.branch(0x1042, 0xe8, 0x1004);
     ends.put(0x1047, {0xc3});
     need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "The call is in the function's own code");
-    // _h calls _g and returns in front of the place that _f jumps to.
+    // _h calls _g and returns in front of the place that _f jumps to, so only _f gets there.
     ends.branch(0x1010, 0xe8, 0x1004);
     ends.put(0x1015, {0xc3});
-    need_end(ends.ask(0x1004), d::OriginalEnd::Proven, "The call is in _h, which _f doesn't get into");
-    // Now _h goes on to that place, so all of it can be a part of _f.
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "_f goes on behind _h, also when something calls _g");
+    ends.branch(0x1050, 0xe8, 0x1004);
+    ends.put(0x1055, {0xc3});
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "A call from _k shows that _g is a function, but not that _f ends in front of it");
+    // Now _h goes on to that place, so the two can share it.
     ends.branch(0x1015, 0xe9, 0x1042);
-    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "_h and _f share code");
+    need_end(ends.ask(0x1004), d::OriginalEnd::Proven, "_h reaches the end that it shares with _f, and _k calls _g");
+    ends.put(0x1050, {0xc3, 0x90, 0x90, 0x90, 0x90});
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "All of _h can be a part of _f too, so its call says nothing");
 }
 
 // _f jumps into _g, and _g calls itself hundreds of times. None of these calls counts, so none needs the code around it.
