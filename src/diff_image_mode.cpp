@@ -5388,6 +5388,27 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         rows[n]["annotations"].push_back(note->second.text);
                         break;
                     }
+    // The object's own static has a row too, with no symbol of the mapping. It is the one that the exception is about.
+    std::set<std::pair<std::string_view, std::string_view>> kept_statics;
+    for (const auto& [id, note] : kept_notes)
+        if (!note.unit.empty()) kept_statics.emplace(note.unit, note.group);
+    if (!kept_statics.empty()) {
+        std::map<std::pair<std::string, std::string>, std::string_view> units;
+        for (const auto& input : inputs)
+            if (!input.unit_id.empty()) units.emplace(std::pair(input.path, input.member.value_or("")), input.unit_id);
+        for (std::size_t n = 0; n < rows.size(); ++n) {
+            if (rows[n].value("state", std::string{}) != "unpaired" || rows[n].value("own", false)) continue;
+            const auto member = rows[n].find("member_identity");
+            const auto unit = units.find({rows[n].value("input", std::string{}), member != rows[n].end() && member->is_string() ? member->get<std::string>() : std::string{}});
+            const auto name = rows[n].value("name", std::string{});
+            if (unit == units.end()) continue;
+            const auto kept = kept_statics.find({unit->second, name});
+            if (kept == kept_statics.end()) continue;
+            const auto note = std::ranges::find_if(kept_notes, [&](const auto& entry) { return entry.second.unit == kept->first && entry.second.group == kept->second; });
+            if (label_sites) label_sites->replicas.push_back({n, rows[n]["annotations"].size(), note->second.unit, note->second.group, false});
+            rows[n]["annotations"].push_back(note->second.text);
+        }
+    }
     for (const auto& o : omissions) {
         detail::task_checkpoint(control);
         if (options.focus_object) {

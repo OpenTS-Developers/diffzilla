@@ -611,6 +611,36 @@ TEST_CASE(rule_d14_the_image_report_also_compares_a_kept_copy_as_an_ordinary_row
                             wrong);
 }
 
+// D14(b): the image report says it as the unit report does. If the unit's original copy has another name than the group,
+// no symbol of the mapping has a row for the object's static, but the static has one of its own.
+TEST_CASE(rule_d14_the_image_report_says_that_a_unit_keeps_its_own_copy)
+{
+    for (const bool renamed : {false, true}) {
+        TempDir dir;
+        Rep rep;
+        rep.objects["unit_c"].bss(rad, 8, true);
+        const auto a = adopted_rep(dir, rep, "D14");
+        if (renamed) {
+            const auto symbol = symbol_id(a.rep.left, rad, "unit_c") + "," + rad;
+            for (const auto& file : fs::recursive_directory_iterator(a.w.original.project_dir / "symbols")) {
+                std::ifstream in(file.path(), std::ios::binary);
+                std::string text{std::istreambuf_iterator<char>(in), {}};
+                in.close();
+                if (const auto at = text.find(symbol); at != text.npos)
+                    std::ofstream(file.path(), std::ios::binary) << text.replace(at + symbol.size() - rad.size(), rad.size(), "?OLD_45@@3NA");
+            }
+        }
+        const auto image = image_report(dir, a.w);
+        std::string notes;
+        std::size_t rows = 0;
+        for (const auto& row : image["symbols"])
+            if (str(row, "input") == "unit_c.obj" && str(row, "name") == rad) { notes += str(row, "state") + ": " + row_notes(&row); ++rows; }
+        need(rows == 1 && notes.find("is Single, but unit_c's object has its own copy") != std::string::npos,
+             std::string("D14(b): image report: the row of unit_c's own RAD_45 doesn't say that it is compared as recorded: ") + notes);
+        need(notes.find("has its own copy") == notes.rfind("has its own copy"), "D14(b): image report: the row says it twice: " + notes);
+    }
+}
+
 // D14(a): the rebuilt defines RAD_45 in unit_b.obj, not shared.obj. The home copy is left-only in shared, unit_b's
 // RAD_45 is right-only, and a warning says the policy home is shared and the rebuilt defines it in unit_b.
 TEST_CASE(rule_d14_a_home_the_rebuilt_defines_in_another_module_is_left_only_and_the_other_right_only_with_a_warning)

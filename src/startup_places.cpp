@@ -14,7 +14,8 @@ namespace diffzilla::diff
 namespace
 {
 constexpr std::uint16_t absolute_field = 6, relative_field = 20;
-constexpr std::uint32_t comdat = 0x1000; // A section flag: the linker keeps one of several copies.
+// Section flags. Of a COMDAT, the linker keeps one of several copies.
+constexpr std::uint32_t comdat = 0x1000, code = 0x20, executable = 0x20000000;
 constexpr std::uint32_t record_size = 6, record_address = 2; // A type, a priority and the function.
 
 std::string hex(std::uint64_t value)
@@ -27,7 +28,7 @@ bool startup_list(const Section& section) { return section.name == "XI" || secti
 
 // How the initializer of an object agrees with a function of the original.
 struct Fit {
-    bool own_target = false; // It uses a variable or function that only this object defines, where the mapping has that.
+    bool own_target = false; // It uses a variable that only this object defines, where the mapping has that.
 };
 } // namespace
 
@@ -70,7 +71,10 @@ std::shared_ptr<const StartupCode> startup_code(const Object& object, const Tool
         if (!target.section_symbol && !target.weak && (target.storage_class == 2 || target.storage_class == 3)) {
             value.name = target.name;
             value.external = target.storage_class == 2;
-            value.own = value.external && target.section && target.location == Location::Defined && !(object.sections()[*target.section].characteristics & comdat);
+            // Every object with a static of a class calls that class's constructor, so a function shows nothing.
+            value.own = value.external && target.section && target.location == Location::Defined && !target.function()
+                && !(object.sections()[*target.section].characteristics & (comdat | code | executable));
+            if (target.section && target.location == Location::Defined) value.section_at = std::pair(*target.section, target.value);
             if (target.section)
                 for (const auto& other : symbols)
                     if (other.section == target.section && other.value == target.value && !other.section_symbol && !other.name.empty() && other.name != target.name)
@@ -97,10 +101,17 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
     std::unordered_map<std::string_view, std::optional<std::uint32_t>> mapped; // The externals. Without a value: at several addresses.
     std::unordered_multimap<std::uint32_t, std::string_view> names; // What the mapping has at an address, second names too.
     std::unordered_map<std::string_view, std::uint32_t> addresses;  // By ID.
+    struct Extent {
+        std::uint32_t begin = 0;
+        std::uint64_t end = 0, furthest = 0; // `furthest`: of this one and those in front of it.
+        std::string_view name;
+    };
+    std::vector<Extent> extents; // The symbols whose size the mapping has.
     std::set<std::uint32_t> functions; // Every function of the mapping that is no static initializer.
     for (const auto& symbol : model.symbols()) {
         if (!symbol.rva) continue;
         names.emplace(symbol.rva->value, symbol.name);
+        if (symbol.size && *symbol.size) extents.push_back({symbol.rva->value, symbol.extent_end(), 0, symbol.name});
         addresses.emplace(symbol.id, symbol.rva->value);
         if (symbol.binding == SymbolBinding::External)
             if (const auto [at, added] = mapped.emplace(symbol.name, symbol.rva->value); !added && at->second != symbol.rva->value) at->second.reset();
@@ -111,6 +122,22 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
             for (const auto& row : table.rows)
                 if (row.size() == 5)
                     if (const auto at = addresses.find(row[1]); at != addresses.end()) names.emplace(at->second, row[2]);
+    std::ranges::sort(extents, {}, [](const Extent& extent) { return std::tie(extent.begin, extent.end, extent.name); });
+    for (std::uint64_t furthest = 0; auto& extent : extents) extent.furthest = furthest = std::max(furthest, extent.end);
+    // Whether an address is inside a symbol of the mapping, and the object has nothing of that name as far in front.
+    const auto inside_another = [&](const StartupObject& object, const StartupCode::Field& field, std::uint32_t place) {
+        for (auto at = std::ranges::lower_bound(extents, place, {}, &Extent::begin); at != extents.begin();) {
+            if ((--at)->furthest <= place) break;
+            if (at->end <= place) continue;
+            const auto distance = place - at->begin;
+            const auto same = [&](const Symbol& symbol) {
+                return symbol.name == at->name && symbol.location == Location::Defined && !symbol.section_symbol && symbol.section == field.section_at->first
+                    && std::uint64_t{symbol.value} + distance == field.section_at->second;
+            };
+            if (!object.object || !field.section_at || std::ranges::none_of(object.object->symbols(), same)) return true;
+        }
+        return false;
+    };
     // Two objects can define one name, and then the original has it from one of them.
     std::unordered_map<std::string_view, std::size_t> definitions;
     for (const auto& object : objects) {
@@ -127,7 +154,8 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
     }
 
     const std::int64_t base = image.image_base();
-    const auto fit = [&](const StartupCode& code, std::uint32_t rva) -> std::optional<Fit> {
+    const auto fit = [&](const StartupObject& object, std::uint32_t rva) -> std::optional<Fit> {
+        const auto& code = *object.code;
         if (!image.file_offset(Rva{rva}, code.bytes.size())) return {};
         const auto original = image.read(Rva{rva}, code.bytes.size());
         for (std::size_t n = 0; n < code.bytes.size(); ++n)
@@ -154,6 +182,7 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
             if (place < 0 || place >= image.image_size()) return {};
             const auto [first, last] = names.equal_range(static_cast<std::uint32_t>(place));
             if (first != last && std::none_of(first, last, [&](const auto& at) { return at.second == field.name || std::ranges::find(field.others, at.second) != field.others.end(); })) return {};
+            if (first == last && inside_another(object, field, static_cast<std::uint32_t>(place))) return {};
         }
         return result;
     };
@@ -178,7 +207,7 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
         // The linker leaves an object's code in one piece.
         if (!behind[n] || behind[n]->rva < behind[n]->distance) continue;
         const auto rva = behind[n]->rva - behind[n]->distance;
-        if (!std::ranges::binary_search(starts, rva) || !fit(*code, rva)) continue;
+        if (!std::ranges::binary_search(starts, rva) || !fit(objects[n], rva)) continue;
         placed[n] = true;
         claims[rva].push_back({n, code->symbol, rva, true, "the startup code of the original runs this function, the code is the same, and "
             + std::string(behind[n]->name) + ", which none of the other objects that were read defines, is as far behind it as in the object"});
@@ -198,7 +227,7 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
         detail::task_checkpoint(control);
         if (!objects[n].code) continue;
         for (const auto rva : starts)
-            if (const auto result = fit(*objects[n].code, rva)) { fits[n].emplace_back(rva, *result); ++fitting[rva]; }
+            if (const auto result = fit(objects[n], rva)) { fits[n].emplace_back(rva, *result); ++fitting[rva]; }
     }
     for (std::size_t n = 0; n < objects.size(); ++n) {
         const auto* code = objects[n].code.get();
@@ -207,7 +236,7 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
         if (fits[n].size() == 1 && fitting.at(fits[n].front().first) == 1 && (!behind[n] || front == fits[n].front().first)) {
             const auto& [rva, how] = fits[n].front();
             claims[rva].push_back({n, code->symbol, rva, how.own_target, how.own_target
-                ? "of the functions that the startup code of the original runs, only this one has the code, and it uses a variable or function that none of the other objects that were read defines"
+                ? "of the functions that the startup code of the original runs, only this one has the code, and it uses a variable that none of the other objects that were read defines"
                 : "Of the functions that the startup code of the original runs, only this one has the code of the object's static initializer, and none of the other objects that were read has the same. "
                   "This doesn't show whether the original has it from an object that is missing here or is out of date."});
         } else if (front) {

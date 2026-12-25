@@ -23,6 +23,7 @@ struct StartupCode {
         std::string name;                        // Empty if the target is only a place in a section.
         std::vector<std::string> others;         // Other names of the object for the same place.
         std::optional<std::int64_t> inside;      // The target's offset, if it is a part of the initializer.
+        std::optional<std::pair<std::size_t, std::uint32_t>> section_at; // Where this object has the target: the section and the place in it.
     };
     std::size_t symbol = 0;
     std::vector<std::byte> bytes;

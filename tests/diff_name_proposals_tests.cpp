@@ -427,6 +427,7 @@ struct InitializerFixture : Fixture {
         std::uint32_t flags = 0; // Of its section, such as COMDAT.
         std::uint8_t binding = external;
         std::string second;      // Another name for it, or any other variable.
+        std::uint32_t distance = 0; // From the second one to it.
     };
     void object(unsigned n, unsigned gap = 0, bool listed = true, std::uint8_t binding = static_symbol) { object(n, gap, listed, binding, Variable{}); }
     void object(unsigned n, unsigned gap, bool listed, std::uint8_t binding, const Variable& variable)
@@ -436,10 +437,10 @@ struct InitializerFixture : Fixture {
         const auto behind = static_cast<std::uint32_t>(text.size());
         for (const auto byte : {0x31, 0xc0, 0xc3}) text.push_back(static_cast<std::byte>(byte));
         const std::string own(1, letters[n]);
-        std::vector<testing::codeview::RawSymbol> symbols{{"_own_" + own, 0, 2, variable.binding}, {"_build", 0, 0, external, function_type}, {name, 0, 1, binding, function_type},
+        std::vector<testing::codeview::RawSymbol> symbols{{"_own_" + own, variable.distance, 2, variable.binding}, {"_build", 0, 0, external, function_type}, {name, 0, 1, binding, function_type},
             {"_behind_" + own, behind, 1, external, function_type}};
         if (!variable.second.empty()) symbols.push_back({variable.second, 0, 2, external});
-        testing::PdbDiffFixture::write(objects / (own + ".obj"), coff({{".text", text, text_flags, {{1, 0, dir32}, {6, 1, rel32}}}, {".data", body({0, 0, 0, 0}), data_flags | variable.flags, {}},
+        testing::PdbDiffFixture::write(objects / (own + ".obj"), coff({{".text", text, text_flags, {{1, 0, dir32}, {6, 1, rel32}}}, {".data", std::vector<std::byte>(variable.distance + 4), data_flags | variable.flags, {}},
             {listed ? "XI" : "other", body({0, 0x40, 0, 0, 0, 0}), data_flags, {{2, 2, dir32}}}},
             symbols));
     }
@@ -560,7 +561,7 @@ TEST_CASE(a_variable_shows_whose_an_initializer_is_only_if_one_object_can_define
     };
     const auto usual = [](auto&) {};
     const auto own = row({}, {}, usual);
-    need(own && own->ticked && own->evidence.front().instruction.find("it uses a variable or function that none of the other objects that were read defines") != std::string::npos, "The object's own variable shows nothing");
+    need(own && own->ticked && own->evidence.front().instruction.find("it uses a variable that none of the other objects that were read defines") != std::string::npos, "The object's own variable shows nothing");
     const auto inlined = row({.flags = 0x1000}, {}, usual);
     need(!inlined || !inlined->ticked, "Any object can have the same COMDAT");
     const auto twice = row({}, {.second = "_own_a"}, usual);
@@ -605,6 +606,41 @@ TEST_CASE(a_symbol_at_the_address_of_another_one_speaks_against_an_initializer)
     need(!ticked({.binding = static_symbol}, "_else"), "The original uses another variable there, not the object's static");
     need(ticked({.second = "_else"}, "_else"), "The object has both names for the variable");
     need(ticked({}, "_else", true), "The mapping has both names for the variable");
+}
+// Every object with a static of a class calls that class's constructor.
+TEST_CASE(a_constructor_that_one_object_defines_does_not_show_whose_an_initializer_is)
+{
+    InitializerFixture f;
+    f.original.function("ctor", "_ctor", 0x1020);
+    f.original.put(0x1020, {0x31, 0xc0, 0xc3});
+    f.original.put_word(0x1106, 0x1020 - 0x110a);
+    // The object b is missing. The original has its initializer, which a's is the same as.
+    testing::PdbDiffFixture::write(f.objects / "a.obj", coff({{".text", body({0x31, 0xc0, 0xc3, 0x90, 0xb8, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0, 0x90, 0x90}), text_flags, {{5, 0, dir32}, {10, 1, rel32}}},
+        {".data", body({0, 0, 0, 0}), data_flags, {}}, {"XI", body({0, 0x40, 0, 0, 0, 0}), data_flags, {{2, 2, dir32}}}},
+        {{"_mine", 0, 2, static_symbol}, {"_ctor", 0, 1, external, function_type}, {f.name, 4, 1, static_symbol, function_type}}));
+    f.open();
+    const auto plan = f.compare().name_proposals;
+    const auto* found = f.at(plan, 0x1100);
+    need(found && !found->ticked && found->selectable, "The constructor's object is taken for the one of the initializer: " + d::name_proposals_json(plan).dump());
+}
+// The original's address is inside a larger variable, so your object's own small one isn't there.
+TEST_CASE(a_place_inside_another_symbol_speaks_against_an_initializer)
+{
+    const auto ticked = [](std::optional<std::uint64_t> size, const InitializerFixture::Variable& a) {
+        InitializerFixture f;
+        f.object(0, 0, true, static_symbol, a); f.object(1); f.behind(0); f.behind(1);
+        f.original.data("large", "_large", 0x30fc, 12);
+        f.original.symbol("large").size = size;
+        f.open();
+        const auto plan = f.compare().name_proposals;
+        const auto* found = f.at(plan, 0x1100);
+        return found && found->ticked;
+    };
+    need(!ticked(12, {}), "The original uses a part of another variable");
+    need(ticked(4, {}), "The other variable ends in front of it");
+    need(ticked({}, {}), "Nothing says how large the other variable is");
+    need(ticked(12, {.second = "_large", .distance = 4}), "The object uses a part of the same variable");
+    need(!ticked(12, {.second = "_large", .distance = 8}), "The object uses another part of that variable");
 }
 // Accepting a row that wasn't ticked adds a name. It doesn't show that the initializer is this object's.
 TEST_CASE(an_unproven_initializer_is_compared_but_nothing_follows_from_it)
