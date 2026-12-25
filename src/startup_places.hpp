@@ -44,6 +44,7 @@ struct StartupPlace {
     // The code is the original's, and something shows that it is not the initializer of another object.
     bool proven = false;
     std::string shown; // What shows it, or why it is not proven.
+    std::uint32_t size = 0; // Of the object's code, which the original has there if the place is proven.
 };
 // Where the original has the static initializers of these objects. An address is given to one object only. An object of the
 // original can be missing here, or be from another version, so equal code alone proves nothing.

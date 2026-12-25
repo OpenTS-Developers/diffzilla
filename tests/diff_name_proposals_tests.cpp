@@ -634,6 +634,38 @@ TEST_CASE(an_unproven_initializer_is_compared_but_nothing_follows_from_it)
         need(!offered && text.find("\"initializer-unproven\"") != std::string::npos, "Create module takes an initializer that nothing proves: " + text);
     }
 }
+// Without a name behind it, the function seems to go on to the next name.
+TEST_CASE(create_module_takes_the_part_of_an_initializer_that_fits)
+{
+    const auto plan = [](InitializerFixture& f, std::uint32_t rva) {
+        f.options.capture_create_module = true;
+        f.original.data("own", "_own_a", 0x3100, 4);
+        f.original.function("init", f.name, rva);
+        f.original.symbol("init").binding = SymbolBinding::Local;
+        f.open();
+        const auto report = f.compare();
+        return d::plan_create_module(f.view(), f.image, report.inputs);
+    };
+    InitializerFixture ends;
+    ends.object(0);
+    const auto offered = plan(ends, 0x1100);
+    need(d::apply_create_module(*ends.editor, ends.image, offered), "Create module takes no proven initializer: " + offered.preview().dump());
+    const auto owned = std::ranges::find(ends.editor->draft().symbols, "init", &ProjectSymbol::id)->contribution_id;
+    const auto allocation = std::ranges::find(ends.editor->draft().contributions, owned, &Contribution::id);
+    need(allocation != ends.editor->draft().contributions.end() && allocation->size == 10, "The allocation also has the function behind the initializer");
+
+    // The initializer runs into the constructor, which is another version in the object.
+    InitializerFixture runs;
+    auto at = parse_pe(runs.original.bytes).file_offset(Rva{0x1160}, 12).value();
+    for (const auto byte : body({0xb8, 0, 0, 0, 0, 0xc7, 0, 6, 0, 0, 0, 0xc3})) runs.original.bytes.at(at++) = byte;
+    runs.original.put_word(0x1161, runs.original.base() + 0x3100);
+    runs.original.put_word(0x31c2, runs.original.base() + 0x1160);
+    testing::PdbDiffFixture::write(runs.objects / "a.obj", coff({{".text", body({0xb8, 0, 0, 0, 0, 0xc7, 0, 5, 0, 0, 0, 0xc3}), text_flags, {{1, 0, dir32}}},
+        {".data", body({0, 0, 0, 0}), data_flags, {}}, {"XI", body({0, 0x40, 0, 0, 0, 0}), data_flags, {{2, 1, dir32}}}},
+        {{"_own_a", 0, 2, external}, {runs.name, 0, 1, static_symbol, function_type}, {"_ctor", 5, 1, external, function_type}}));
+    const auto left = plan(runs, 0x1160).preview();
+    need(left.dump().find("\"initializer-runs-on\"") != std::string::npos, "The constructor without a name counts as a part of the initializer: " + left.dump());
+}
 TEST_CASE(a_single_initializer_does_not_pair_by_its_name_alone)
 {
     InitializerFixture f;

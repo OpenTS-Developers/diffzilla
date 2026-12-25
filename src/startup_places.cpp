@@ -222,6 +222,7 @@ std::vector<StartupPlace> startup_places(const ProjectReadView& model, const PeI
         if (proven == 1) std::erase_if(group, [](const StartupPlace& place) { return !place.proven; });
         if (group.size() != 1) continue; // Nothing shows which of the objects it is.
         out.push_back(std::move(group.front()));
+        out.back().size = static_cast<std::uint32_t>(objects[out.back().object].code->bytes.size());
     }
     return out;
 }

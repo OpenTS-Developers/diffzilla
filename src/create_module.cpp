@@ -1899,6 +1899,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     : reason=="in-several-objects" && s.shared_static ? "is a static in several objects. Give it an allocation in the module of its object"
                     : reason=="in-several-objects" ? "is in several objects. Remove the stale object or choose the object that should own it"
                     : reason=="initializer-unproven" ? "is the static initializer of an object, and nothing shows that it is the one of this object. Name the function that follows it in the object, or give it an allocation in the module of its object"
+                    : reason=="initializer-runs-on" ? "is a static initializer whose code goes on into code without a name. Name the function that starts there and compare again"
                     : unrecorded_tables() ? "has jump tables in front of it that the mapping does not record yet. Record them with symbol-leads and compare again before creating its module"
                     : "could not be compared to the end. Compare it again before creating its module";
                 leave_symbol(object,s.definition,{{"name",s.object_name},{"symbol",s.symbol},{"code",reason},{"reason",reason},
@@ -1934,6 +1935,8 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             const auto discovery = s.code ? named_index->discover(image, s.entry(), control) : nullptr;
             if(discovery && discovery->limited) {leave("discovery-limited");continue;}
             const auto last=std::uint64_t(s.start.value)+s.size;
+            if(discovery && detail::static_initializer_name(original.name)
+                && std::ranges::any_of(discovery->executable,[&](const auto& span){return span.start.value==last;})) {leave("initializer-runs-on");continue;}
             auto overlap=spans.lower_bound(static_cast<std::uint32_t>(std::min<std::uint64_t>(last,UINT32_MAX)));
             StableId existing_owner;
             if(overlap!=spans.begin() && std::prev(overlap)->second>s.start.value) {

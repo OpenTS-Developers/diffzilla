@@ -622,6 +622,8 @@ struct Pairing {
     std::string_view name_refused = {};
     // Why the candidate can be the wrong one. The row is then incomplete, and nothing is derived from it.
     std::string_view unproven = {};
+    // A static initializer with a proven place: how many bytes of the original were compared to prove it.
+    std::uint32_t fitted = 0;
 };
 // Where each module's object is, as a key: read from the modules, units, settings, project folder and working folder.
 struct PairingObjects {
@@ -751,15 +753,16 @@ class ImagePairing
                 emissions_.emplace(std::pair{std::string_view(emission.unit_id), std::string_view(member->second->name)}, &emission);
         }
     }
-    // Which static initializer of the original is that of an object, and whether that is proven.
-    using InitializerPlaces = std::unordered_map<const Object*, std::pair<std::uint32_t, bool>>;
+    // Which static initializer of the original is that of an object, whether that is proven, and the size of its code.
+    struct InitializerPlace { std::uint32_t rva = 0; bool proven = false; std::uint32_t size = 0; };
+    using InitializerPlaces = std::unordered_map<const Object*, InitializerPlace>;
     void place_initializers(InitializerPlaces places) { initializers_ = std::move(places); }
     // The place, or -1, and whether it is proven. It is a part of what a kept scan depends on.
     std::pair<std::int64_t, bool> initializer_place(const Object& object) const
     {
         const auto placed = initializers_.find(&object);
         if (placed == initializers_.end()) return {-1, false};
-        return {placed->second.first, placed->second.second};
+        return {placed->second.rva, placed->second.proven};
     }
     bool eligible(const ProjectSymbol& symbol) const { return ownership_.eligible(symbol); }
     bool eligible_name(std::string_view name) const { return ownership_.eligible(name); }
@@ -860,8 +863,13 @@ class ImagePairing
                 if (const auto module = module_of(c->contribution_id); !module.empty() && module == input.unit_module) own.push_back(c);
             if (!own.empty()) return Pairing{std::move(own), rule, nullptr};
             if (placed != initializers_.end())
-                for (const auto* c : candidates) if (ownership_.eligible(*c) && c->rva->value == placed->second.first) own.push_back(c);
-            if (!own.empty()) return Pairing{std::move(own), rule, nullptr, nullptr, {}, false, {}, placed->second.second ? std::string_view{} : initializer_unproven};
+                for (const auto* c : candidates) if (ownership_.eligible(*c) && c->rva->value == placed->second.rva) own.push_back(c);
+            if (!own.empty()) {
+                Pairing found{std::move(own), rule, nullptr};
+                if (placed->second.proven) found.fitted = placed->second.size;
+                else found.unproven = initializer_unproven;
+                return found;
+            }
             if (std::ranges::any_of(candidates, [&](const auto* c) { return ownership_.eligible(*c); })) {
                 Pairing none{{}, rule, nullptr};
                 if (placed == initializers_.end()) none.name_refused = initializer_without_place;
@@ -2655,7 +2663,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for (const auto& input : inputs) objects.push_back({input.evicted ? input.startup : startup_code(input.object, profile, control), &input.object});
         initializers = startup_places(model, image, objects, control);
         ImagePairing::InitializerPlaces places;
-        for (const auto& place : initializers) places.emplace(&inputs[place.object].object, std::pair{place.rva, place.proven});
+        for (const auto& place : initializers) places.emplace(&inputs[place.object].object, ImagePairing::InitializerPlace{place.rva, place.proven, place.size});
         pairings.place_initializers(std::move(places));
     }
     setup_part("detail edit library members");
@@ -4345,6 +4353,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             module_symbol.start = Rva{static_cast<std::uint32_t>(target.address - image.image_base())};
                             module_symbol.size = created_size(target, base, toolchain_profile(model.toolchain())); module_symbol.lead = target.lead; module_symbol.extent = target.extent_source;
                             module_symbol.storage = target.storage; module_symbol.fields = target.references;
+                            // A function without a name can follow the initializer, and only the part that fits is the object's.
+                            if (pairing.fitted && module_symbol.size > pairing.fitted && module_symbol.size <= target.bytes.size()
+                                && !detail::compiler_fill(std::span(target.bytes).subspan(pairing.fitted, module_symbol.size - pairing.fitted),
+                                                          module_symbol.start.value + pairing.fitted, toolchain_profile(model.toolchain()), true)) {
+                                module_symbol.size = pairing.fitted;
+                                std::erase_if(module_symbol.fields, [&](const auto& field) { return field.offset >= pairing.fitted; });
+                            }
                             module_symbol.captured = true;
                             module_symbol.ordinary = !pairing.emission && !replicated_symbol(target_symbol.id);
                             // Data a module owns is checked here: its fields are the mapping's relocations, not this check.
