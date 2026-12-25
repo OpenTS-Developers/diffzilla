@@ -1235,6 +1235,33 @@ TEST_CASE(an_addend_must_not_move_an_established_target_outside_its_symbol) {
     testing::PdbDiffFixture::write(f.objects/"yours.obj",object);f.open();const auto plan=f.compare().name_proposals;
     const auto a=index(plan,"_new_arr");need(!plan.rows[a].selectable && plan.rows[a].conflict.find("outside _gArr")!=std::string::npos,"A layout change was treated as a rename");
 }
+// Create module stores the address right behind an allocation as its symbol and a distance. No name is there yet.
+TEST_CASE(a_stored_target_that_ends_in_front_of_an_address_does_not_stop_a_name) {
+    const auto proposed = [](std::optional<std::uint64_t> size, const std::string& yours, std::uint32_t front = 0x3000) {
+        Fixture f; f.write("yours.obj", "_g", yours, false, true);
+        auto& p = f.original.project;
+        p.toolchain = "watcom10.6"; p.schema_version = 3; p.required_features["toolchain"] = 2;
+        // The symbol in front is in another module, and your object has a static behind it.
+        p.modules = {{"m", "Module", "yours.obj", "modules/m.toml"}, {"other", "Other", "other.obj", "modules/other.toml"}};
+        p.contributions = {{"code", "m", p.sections.front().id, Rva{0x1000}, 0x20, SectionKind::Code, 1}};
+        f.original.symbol("f").contribution_id = "code";
+        f.original.symbol("g").contribution_id = "code";
+        auto& symbol = f.original.symbol("gArr");
+        const auto section = std::ranges::find_if(p.sections, [](const auto& s) { return s.start.value == 0x3000; });
+        p.contributions.push_back({"data", "other", section->id, Rva{front}, 0x20, SectionKind::Data, 1});
+        symbol.name = "_front"; symbol.rva = Rva{front}; symbol.size = size; symbol.contribution_id = "data";
+        f.original.put_word(0x1009, f.original.base() + 0x3010);
+        p.references = {{"call", "code", Rva{0x1004}, RelocationKind::Rel32, "g", 0, Rva{0x1010}},
+            {"load", "code", Rva{0x1009}, RelocationKind::Dir32, "gArr", 0x3010 - front, Rva{0x3010}}};
+        f.open();
+        const auto plan = f.compare().name_proposals;
+        return std::ranges::any_of(plan.rows, [&](const auto& row) { return row.proposed == yours && row.rva == 0x3008; });
+    };
+    need(proposed(8, "_new_arr"), "A stored target that ends in front of the address stops the name");
+    need(proposed(16, "_new_arr"), "A stored target that ends at the address stops the name");
+    need(!proposed(20, "_new_arr"), "The address is in the symbol of another module");
+    need(!proposed({}, "_new_arr"), "Nothing says where the symbol of another module ends");
+}
 TEST_CASE(replicated_home_and_copy_names_are_refused) {
     test::TempDir temp{"names-replicated"};testing::DiffReplicaFixture f(temp.path(),true);
     for(const auto& symbol:f.project.symbols)if(symbol.id=="copy-a" || symbol.id=="copy-b") {

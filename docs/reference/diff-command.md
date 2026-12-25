@@ -241,7 +241,7 @@ locate _demo_switch: unmapped code at rva 0x1100, 100.0% similar
 
 | Row | Where it comes from | Ticked when |
 |---|---|---|
-| Name of a destination | A relocated field in a paired function or variable | The instruction around the field is the same, and all fields that use the name agree. The name of a string or a numeric constant also needs the same contents. A variable needs a field that leads to its start, a symbol of the mapping there, or the same contents: at least 16 bytes, 4 of them not zero. |
+| Name of a destination | A relocated field in a paired function or variable | The instruction around the field is the same, and all fields that use the name agree. The name of a string or a numeric constant also needs the same contents. A variable needs a field that leads to its start, a symbol of the mapping there, or the same contents: at least 16 bytes, 4 of them not zero. In a project with a Watcom compiler, a stored relocation to a symbol and a distance that leads to the end of that symbol or further counts as an address without a name, unless your object uses the same symbol and distance. |
 | Name of a function, with `--locate` | The code of a function with no pair | See below. |
 | Size of a variable | The definition in the object | The mapping has the variable without a size, the object states where it ends, and the contents agree. |
 | Second name | Another external name at the same place in the object | At least 4 equal bytes that no relocation covers, not all zero. |

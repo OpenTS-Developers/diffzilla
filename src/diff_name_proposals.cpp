@@ -48,6 +48,13 @@ std::string name_review_missing_note(std::string_view symbol, std::span<const st
     return note + ". A name they use may stop matching. Compare them in Image diff, or tick this name to apply it.";
 }
 namespace {
+// A stored target can be a symbol and a distance to its end or further, such as the address right behind an allocation. The
+// mapping then has no name there, unless your object uses the same symbol and distance.
+bool behind_its_target(const Reference& stored, const Reference& field, std::uint64_t address) {
+    return stored.addend > 0 && stored.nearest_start && stored.nearest_size && address >= *stored.nearest_start
+        && address - *stored.nearest_start >= *stored.nearest_size
+        && (stored.target_name != field.target_name || stored.addend != field.addend);
+}
 std::string quote(std::string_view value) {
     std::string out = "\"";
     for (const auto c : value) { if (c == '"') out += '"'; out += c; }
@@ -137,7 +144,8 @@ std::vector<NameProposal> name_proposals(const SymbolInput& original, const Symb
             if(withheld)*withheld="Matching code for "+original.name+" could not prove the storage of "+field.target_name+". Open the original symbol, correct its storage and compare again.";
             return {};
         }
-        Reference replacement = prior==originals.end() ? field : original.references[prior->second];
+        const bool unnamed = prior==originals.end() || behind_its_target(original.references[prior->second], field, operand.original_address);
+        Reference replacement = unnamed ? field : original.references[prior->second];
         replacement.offset = operand.original_offset; replacement.target_address = address;
         replacement.target_name=field.target_name;replacement.addend=field.addend;replacement.no_name=false;
         if(!replacement.target_storage)replacement.target_storage=expected_storage;
