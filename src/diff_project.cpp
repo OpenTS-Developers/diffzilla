@@ -931,11 +931,11 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
             field.target_address = std::uint64_t(image.image_base()) + group->start.value;
             field.target_storage = defined ? std::optional{Storage::Code} : std::nullopt;
             // The member decides, not the module where the linker put the body: a local member that the unit defines is
-            // the unit's own static, and an external that only other units define is another object's.
+            // the unit's own static, and an external that the unit doesn't define is another object's.
             field.mapped_own_static = member->binding == SymbolBinding::Local;
             const auto* body = lookup(model.contributions(), group->contribution_id);
-            field.mapped_in_another_module = !field.mapped_own_static
-                && ((body && body->module_id != unit.module_id) || (!defined && members_elsewhere.contains(member->id)));
+            field.mapped_in_another_module = !field.mapped_own_static && !defined
+                && ((body && body->module_id != unit.module_id) || members_elsewhere.contains(member->id));
             field.local_target_offset.reset();
             if (emission && source && field.type == 20 && member->id == emission->member_id && destination >= source->start.value
                 && destination < std::int64_t(source->start.value) + static_cast<std::int64_t>(source->size))

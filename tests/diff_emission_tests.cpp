@@ -321,10 +321,13 @@ void a_fold_member_decides_which_static_the_original_uses(const std::filesystem:
     const auto image = load_pe(fixture.image_path);
     const auto by_id = [](auto& rows, std::string_view id) -> auto& { return *std::ranges::find(rows, id, [](const auto& r) { return r.id; }); };
     enum class Yours { Static, Undefined };
-    struct Case { const char* name; const char* member; SymbolBinding binding; bool verified; Yours yours; bool match; bool own_body = false, emitted = true; };
+    struct Case { const char* name; const char* member; SymbolBinding binding; bool verified; Yours yours; bool match; bool own_body = false, emitted = true, both = false; };
     for (const auto& test : {Case{"own-static", "target-b", SymbolBinding::Local, true, Yours::Static, true},
                              Case{"own-static-undefined", "target-b", SymbolBinding::Local, true, Yours::Undefined, false},
-                             Case{"external", "target-b", SymbolBinding::External, true, Yours::Static, false},
+                             Case{"own-external", "target-b", SymbolBinding::External, true, Yours::Static, true},
+                             // Which of two units that define a member stores the body says nothing.
+                             Case{"both-define-it", "target-b", SymbolBinding::External, true, Yours::Static, true, false, true, true},
+                             Case{"own-body-both-define-it", "target-b", SymbolBinding::External, true, Yours::Static, true, true, true, true},
                              Case{"external-of-another-unit", "target-a", SymbolBinding::External, true, Yours::Static, false},
                              Case{"external-undefined", "target-a", SymbolBinding::External, true, Yours::Undefined, true},
                              Case{"static-of-another-file", "target-a", SymbolBinding::Local, true, Yours::Static, false},
@@ -339,6 +342,12 @@ void a_fold_member_decides_which_static_the_original_uses(const std::filesystem:
             if (test.own_body) {
                 by_id(project.contributions, "target-code").module_id = "other";
                 project.diff_configuration = {}; // By default, the location of a target doesn't decide.
+            }
+            if (test.both) {
+                auto copy = by_id(project.fold_emissions, std::string(test.member) + "-copy");
+                copy.id = "second-copy";
+                copy.unit_id = "unit-a";
+                project.fold_emissions.push_back(std::move(copy));
             }
             if (!test.emitted) by_id(project.fold_emissions, std::string(test.member) + "-copy").enabled = false;
             if (stored_static) by_id(project.symbols, "target").binding = SymbolBinding::Local;
