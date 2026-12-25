@@ -40,8 +40,10 @@ struct Gap {
 struct Flow {
     std::shared_ptr<const FunctionProposal> code;
     bool computed = false;       // It has a jump whose targets are unknown.
-    bool jumps_next = false;     // It jumps to the next function or into it.
+    bool jumps_next = false;     // It jumps to the next function or into it, or behind it to a place where no function starts.
+    bool goes_on = false;        // It jumps to code behind the next function's start that the next function doesn't reach.
     std::uint64_t next_end = 0;  // The function start behind the next function.
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> behind; // Where else its code can be, up to a name.
     bool runs_into_next = false; // The next function starts at the asked end, and this one runs into it.
     std::uint64_t last = 0;      // Where the last instruction ends that it reaches.
     bool runs_on = false;        // The last instruction runs on to something else.
@@ -479,6 +481,7 @@ private:
             return certain(source) ? fail(OriginalEnd::StartInside, target) : fail(OriginalEnd::InsideUnclear, source);
         }
         const bool called = startup_function(gap.begin, gap.end, gap.next.entry, std::uint64_t{gap.next.entry} + 1) || next_is_called(gap, flow);
+        if (flow.goes_on) return fail(OriginalEnd::OwnJump, gap.next.entry);
         // What this function jumps to can be a part of it, also when it has a name, is the same as a function of yours, or
         // has its address in a table. A jump to a computed address can lead anywhere.
         if (!gap.last && !called && (flow.computed || flow.jumps_next)) return fail(OriginalEnd::OwnJump, gap.next.entry);
@@ -562,12 +565,55 @@ private:
         return std::ranges::any_of(flow.code->edges, [&](const DiscoveryEdge& edge) { return edge.kind != DiscoveryEdgeKind::Call && edge.target.value == target; });
     }
 
-    // Whether a function jumps to its next one or into it: to a place in front of the function start behind that one.
-    static bool jumps_into(const Flow& flow, std::uint32_t begin, std::uint64_t end)
+    static bool executes(const FunctionProposal& code, std::uint32_t rva)
     {
-        return std::ranges::any_of(flow.code->edges, [&](const DiscoveryEdge& edge) {
-            return (edge.kind == DiscoveryEdgeKind::Branch || edge.kind == DiscoveryEdgeKind::Table) && edge.target.value >= begin && edge.target.value < end;
-        });
+        return std::ranges::binary_search(code.executable, rva, {}, [](const DiscoverySpan& span) { return span.start.value; });
+    }
+
+    // Whether a place behind the next function is in one without a name: a call from elsewhere leads to its start, and its
+    // code gets to the place.
+    bool in_unnamed_function(const Gap& gap, const Flow& flow, std::uint32_t target) const
+    {
+        const auto calls = reached_.calls();
+        for (auto at = std::ranges::upper_bound(calls, target, {}, &detail::ReachedCode::Transfer::target); at != calls.begin();) {
+            if ((--at)->target <= gap.next.entry) return false;
+            if (at->source < gap.begin || at->source >= flow.next_end) return executes(*index_.discover(image_, Rva{at->target}, control_), target);
+        }
+        return false;
+    }
+
+    // Where code of the function can start behind a name in front of a place that it jumps to. The code of a function that
+    // starts at the name is no part of it, if neither of them gets into the other.
+    std::uint32_t behind_function(const Flow& flow, std::uint32_t name, std::uint32_t target) const
+    {
+        if (executes(*flow.code, name)) return name;
+        const auto code = index_.discover(image_, Rva{name}, control_);
+        if (executes(*code, target)) return name;
+        std::uint64_t end = name;
+        for (const auto& span : code->executable) // In order of their addresses.
+            if (span.start.value <= end && span.end > end) end = span.end;
+        return end > target ? name : static_cast<std::uint32_t>(end);
+    }
+
+    // Looks at the places at or behind the next function's start that the function jumps to.
+    void look_behind(const Gap& gap, Flow& flow) const
+    {
+        const auto after = std::ranges::upper_bound(entries_, gap.next.entry);
+        flow.next_end = after == entries_.end() ? ~std::uint64_t{0} : *after;
+        for (const auto& edge : flow.code->edges) {
+            const auto target = edge.target.value;
+            if ((edge.kind != DiscoveryEdgeKind::Branch && edge.kind != DiscoveryEdgeKind::Table) || target < gap.next.entry) continue;
+            // The names behind the next one can be in this function too. Only a function's start is no part of it.
+            const auto name = std::ranges::upper_bound(entries_, target);
+            if (target < flow.next_end) flow.jumps_next = true;
+            else if (*std::prev(name) != target) {
+                flow.jumps_next = true;
+                flow.behind.emplace_back(behind_function(flow, *std::prev(name), target), name == entries_.end() ? ~std::uint64_t{0} : *name);
+            }
+            // Watcom functions share code. But if the function there doesn't reach it, it can only belong to this one.
+            if (target > gap.next.entry && target < flow.next_end && !executes(*index_.discover(image_, Rva{gap.next.entry}, control_), target)
+                && !in_unnamed_function(gap, flow, target)) flow.goes_on = true;
+        }
     }
 
     // Whether the function uses the address of a place in its own code: it gets there by itself too, or jumps to addresses.
@@ -630,11 +676,7 @@ private:
             }
         for (const auto& exit : found.exits)
             if (!readable(found, exit) && !flow.unread) flow.unread = exit.source.value;
-        if (!gap.last) {
-            const auto after = std::ranges::upper_bound(entries_, gap.next.entry);
-            flow.next_end = after == entries_.end() ? ~std::uint64_t{0} : *after;
-            flow.jumps_next = jumps_into(flow, gap.next.entry, flow.next_end);
-        }
+        if (!gap.last) look_behind(gap, flow);
         return flow;
     }
     // Whether a `ret` goes to an address that the instruction in front of it pushed: a register, a value from memory or an
@@ -701,7 +743,9 @@ private:
     // calls and pointers from either of them say nothing.
     static bool from_outside(const Gap& gap, const Flow& flow, std::uint32_t source)
     {
-        return (!flow.computed && !flow.jumps_next && !plainly_reached(flow, gap.next.entry)) || source < gap.begin || (source >= gap.end && source >= flow.next_end);
+        if (!flow.computed && !flow.jumps_next && !plainly_reached(flow, gap.next.entry)) return true;
+        return source < gap.begin || (source >= gap.end && source >= flow.next_end
+            && std::ranges::none_of(flow.behind, [&](const auto& part) { return source >= part.first && source < part.second; }));
     }
     // A function can also use the address of a part of itself in ways that the code analysis can't follow.
     static bool points_from_outside(const Gap& gap, const Flow& flow, std::uint32_t field)
@@ -717,9 +761,10 @@ private:
         for (const auto& call : to(reached_.calls(), gap.next.entry))
             if (counts(call.source)) return true;
         for (const auto source : gap.calls)
-            if (const auto caller = function_at(source))
-                for (const auto& edge : caller->edges)
-                    if (edge.kind == DiscoveryEdgeKind::Call && edge.target.value == gap.next.entry && counts(edge.source.value)) return true;
+            if (counts(source))
+                if (const auto caller = function_at(source))
+                    for (const auto& edge : caller->edges)
+                        if (edge.kind == DiscoveryEdgeKind::Call && edge.source.value == source && edge.target.value == gap.next.entry) return true;
         return false;
     }
     // So does a pointer outside jump tables.

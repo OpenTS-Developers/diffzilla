@@ -283,7 +283,7 @@ TEST_CASE(archive_members_need_normal_pairing_or_a_named_module)
     auto options = f.options();
     const auto first = d::image_mode_report(f.model, f.image, options);
     const auto report = Json::parse(first.json);
-    need(report.at("schema_version") == 45, "Image schema 45 stores only the part of a static initializer that fits");
+    need(report.at("schema_version") == 46, "Image schema 46 asks for proof where a function can go on behind the next name");
     need(report.at("summary").contains("unused_library_members"), "Unused members must be reported");
     need(report.at("summary").at("unused_library_members") == 1, "Exactly one unused member");
     std::size_t members = 0;

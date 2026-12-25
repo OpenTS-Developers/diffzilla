@@ -56,8 +56,8 @@ inline QString bytes_match_tip_with(const QJsonObject& missing, std::uint32_t im
         add = QString("diffzilla found no call or pointer to the next function %1 from another function, so it could be a part of this one. "
                       "Match the next function, or, if you know the size of this one, enter it in <b>Size</b> on the Symbol tab.").arg(next);
     else if (reason == "own-jump")
-        add = QString("This function jumps to %1 or into it, or to an address that it computes, so %1 could be a part of it. diffzilla "
-                      "found no call to it from another function. If you know the size, enter it in <b>Size</b> on the Symbol tab.")
+        add = QString("This function jumps to %1 or to code behind its start, or to an address that it computes, so the code there could be a "
+                      "part of it. diffzilla found no call from another function that rules this out. If you know the size, enter it in <b>Size</b> on the Symbol tab.")
                   .arg(name.isEmpty() ? "the code " + next : name);
     else if (reason == "no-relocations")
         add = QString("diffzilla found no call to the next function %1 from another function, so it could be a part of this one. The original has no "

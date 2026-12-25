@@ -4091,14 +4091,118 @@ TEST_CASE(a_jump_behind_the_next_name_is_a_jump_to_it)
         pointed.put(0x1045, {0xc3});
         need_end(pointed.ask(0x1004), d::OriginalEnd::Proven, "A call from another function shows that _g is one");
     }
-    // The code behind the next name's function is another one, which _f can share.
+    // The next name behind _g can also be in the function, so a place that isn't a function start says no more.
     auto shared = fresh({0x33, 0xc9, 0xeb, 0x3a}); // To 0x103e, in _h.
     shared.put(0x101c, {0x8b, 0xc1, 0xc3});
     shared.same = {{0x1004, 24}};
     shared.put(0x103c, {0x33, 0xc0, 0x33, 0xc0});
     shared.put(0x103e, {0x8b, 0xc1, 0xc3});
     shared.symbol("h").rva = Rva{0x103c};
-    need_end(shared.ask(0x1004), d::OriginalEnd::Proven, "_f shares the end of _h, not of _g");
+    need_end(shared.ask(0x1004), d::OriginalEnd::OwnJump, "The end of _h can be a part of _f, with _g and _h in it");
+    shared.symbol("h").rva = Rva{0x103e};
+    need_end(shared.ask(0x1004), d::OriginalEnd::Proven, "_f jumps to the start of _h, which is another function");
+    shared.symbol("h").rva = Rva{0x103c};
+    shared.branch(0x1050, 0xe8, 0x1004);
+    shared.put(0x1055, {0xc3});
+    need_end(shared.ask(0x1004), d::OriginalEnd::Proven, "A call from another function shows that _g is one");
+}
+
+// 0x1000 _f: jmp 0x1010; 0x1004 _g: a loop's body; 0x1008 _h: in it too; 0x1010: cmp ecx,10; jl _g; mov eax,ecx; ret
+TEST_CASE(two_names_inside_a_function_are_no_end)
+{
+    diffzilla::test::TempDir scratch;
+    auto ends = lonely(scratch.path());
+    ends.put(0x1000, {0x33, 0xc9, 0xeb, 0x0c});
+    for (std::uint32_t at = 0x1004; at < 0x1010; at += 2) ends.put(at, {0x33, 0xc0});
+    ends.put(0x1010, {0x83, 0xf9, 10, 0x7c, 0xef, 0x8b, 0xc1, 0xc3});
+    ends.symbol("g").rva = Rva{0x1004};
+    ends.symbol("h").rva = Rva{0x1008};
+    ends.symbol("k").rva = Rva{0x1050};
+    ends.put(0x1050, {0xc3});
+    ends.same = {{0x1004, 24}};
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "The function goes on behind two names, so a match of the first says nothing");
+    ends.same.clear();
+    ends.put_word(0x3084, ends.base() + 0x1004);
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "A pointer to the first name says nothing either");
+}
+
+// 0x1000 _f: test eax,eax; je 0x1010; mov eax,ecx; ret; nop    0x1008 _g: mov eax,edx; ret; nops    0x1010: xor eax,eax; ret
+TEST_CASE(code_behind_the_next_function_that_only_the_function_reaches_is_its_own)
+{
+    diffzilla::test::TempDir scratch;
+    auto ends = lonely(scratch.path());
+    ends.put(0x1000, {0x85, 0xc0, 0x74, 0x0c, 0x8b, 0xc1, 0xc3, 0x90, 0x8b, 0xc2, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x33, 0xc0, 0xc3, 0x90});
+    ends.symbol("g").rva = Rva{0x1008};
+    ends.symbol("h").rva = Rva{0x1040};
+    ends.symbol("k").rva = Rva{0x1050};
+    ends.put(0x1040, {0xc3});
+    ends.put(0x1045, {0xc3});
+    ends.put(0x1050, {0xc3});
+    ends.branch(0x1040, 0xe8, 0x1008);
+    need_end(ends.ask(0x1007), d::OriginalEnd::OwnJump, "_f goes on behind _g, also when something calls _g");
+    // Both functions can have one end.
+    ends.put(0x1008, {0x85, 0xd2, 0x74, 4});
+    ends.put(0x100c, {0x8b, 0xc2, 0xc3, 0x90});
+    need_end(ends.ask(0x1007), d::OriginalEnd::Proven, "_g reaches the end that it shares with _f");
+    ends.put(0x1008, {0x74, 7, 0x8b, 0xc2, 0xc3, 0x90, 0x90, 0x90});
+    need_end(ends.ask(0x1007), d::OriginalEnd::OwnJump, "_g goes over that place in an instruction that starts elsewhere");
+    // 0x1010 can also be in a function without a name, which starts at 0x100e.
+    ends.put(0x1008, {0x8b, 0xc2, 0xc3, 0x90, 0x90, 0x90, 0x33, 0xc9});
+    need_end(ends.ask(0x1007), d::OriginalEnd::OwnJump, "Nothing shows that a function starts at 0x100e");
+    ends.branch(0x1050, 0xe8, 0x100e);
+    ends.put(0x1055, {0xc3});
+    ends.put_word(0x3084, ends.base() + 0x1050); // The original leads to _k.
+    need_end(ends.ask(0x1007), d::OriginalEnd::Proven, "The function at 0x100e, which _k calls, shares its end with _f");
+}
+
+// 0x1000 _f: jmp 0x1042, behind the name _h, where a call leads back to _g. All of it can be one function.
+TEST_CASE(a_call_from_a_name_that_the_function_jumps_into_can_be_its_own)
+{
+    diffzilla::test::TempDir scratch;
+    auto ends = lonely(scratch.path());
+    ends.put(0x1000, {0x33, 0xc9, 0xeb, 0x3e, 0x33, 0xc0, 0xc3, 0x90});
+    ends.symbol("g").rva = Rva{0x1004};
+    ends.symbol("h").rva = Rva{0x1010};
+    ends.symbol("k").rva = Rva{0x1050};
+    ends.put(0x1010, {0xc3});
+    ends.put(0x1050, {0xc3});
+    ends.branch(0x1042, 0xe8, 0x1004);
+    ends.put(0x1047, {0xc3});
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "The call is in the function's own code");
+    // _h calls _g and returns in front of the place that _f jumps to.
+    ends.branch(0x1010, 0xe8, 0x1004);
+    ends.put(0x1015, {0xc3});
+    need_end(ends.ask(0x1004), d::OriginalEnd::Proven, "The call is in _h, which _f doesn't get into");
+    // Now _h goes on to that place, so all of it can be a part of _f.
+    ends.branch(0x1015, 0xe9, 0x1042);
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "_h and _f share code");
+}
+
+// _f jumps into _g, and _g calls itself hundreds of times. None of these calls counts, so none needs the code around it.
+TEST_CASE(many_calls_of_the_next_function_to_itself_show_nothing)
+{
+    diffzilla::test::TempDir scratch;
+    auto ends = lonely(scratch.path());
+    // The code gets 0x1000 bytes, at the end of the file.
+    const auto text = testing::SyntheticPe::section_table;
+    const auto old = parse_pe(ends.bytes).read(Rva{0x1000}, 0x60);
+    const std::vector<std::byte> code(old.begin(), old.end());
+    const auto place = (ends.bytes.size() + 0x1ff) / 0x200 * 0x200;
+    ends.bytes.resize(place + 0x1000);
+    testing::put32(ends.bytes, text + 8, 0x1000);
+    testing::put32(ends.bytes, text + 16, 0x1000);
+    testing::put32(ends.bytes, text + 20, static_cast<std::uint32_t>(place));
+    std::ranges::copy(code, ends.bytes.begin() + static_cast<std::ptrdiff_t>(place));
+    ends.put(0x1000, {0x33, 0xc9, 0xeb, 0x02, 0x33, 0xc0});
+    std::uint32_t at = 0x1006;
+    for (; at < 0x1e00; at += 5) ends.branch(at, 0xe8, 0x1004);
+    ends.put(at, {0xc3});
+    ends.symbol("g").rva = Rva{0x1004};
+    ends.symbol("h").rva = Rva{0x1f00};
+    ends.symbol("k").rva = Rva{0x1f10};
+    ends.put(0x1f00, {0xc3});
+    ends.put(0x1f10, {0xc3});
+    need_end(ends.ask(0x1004), d::OriginalEnd::OwnJump, "A call of _g to itself shows nothing");
 }
 
 // 0x1000: two slots; 0x1008 _f: cmp eax,1; ja 0x1015; jmp cs:[eax*4+0x1000]; 0x1015: ret; nop; nop    0x1018 _g: xor eax,eax; ret
