@@ -2,6 +2,7 @@
 #include "diff_annotation_json.hpp"
 #include "diff_library_paths.hpp"
 #include "diff_unnamed_data.hpp"
+#include "diff_repeated_bases.hpp"
 #include "diff_shared_input_limit.hpp"
 #include "portable_path.hpp"
 #include "diffzilla/diff_object_settings.hpp"
@@ -4042,6 +4043,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                 ++counts["provisional_extents"];
                             }
                             match_unnamed_data(target, base, input.object, image, model.toolchain(), control);
+                            match_repeated_bases(target, base, input.object, index, &image, model.toolchain(), control);
                             if (captured_scope)
                                 captured_scope->size = target.size;
                             row["captured_target_bytes"] = target.size;
@@ -4267,6 +4269,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         if (measured.unproved_static) row["unproved_static"] = true;
                         row["extent_confirmed"] = measured.extent_confirmed;
                         if (!measured.extent_settled_by.empty()) row["extent_settled_by"] = measured.extent_settled_by;
+                        if (measured.repeated_base_flag_ignored) row["repeated_base_flag_ignored"] = true;
                         row["placement_matches"] = measured.placement_matches;
                         row["target_extent_source"] = static_cast<int>(scopes && scopes->record_view_available()
                                                                            ? scopes->target().comparison_source()
@@ -5780,6 +5783,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                        counts["extent_unconfirmed"] + counts["bytes_match"] + counts["placement_only"];
     report.ownership_disagreements = counts["ownership_disagreements"];
     Json summary(counts);
+    const auto repeated_base_flags = static_cast<std::size_t>(std::ranges::count_if(rows, [](const Json& row) {
+        return row.contains("repeated_base_flag_ignored") && row.value("count_symbol", true) && json_text_is(row.at("state"), "matched");
+    }));
+    summary["repeated_base_flags_ignored"] = repeated_base_flags;
     summary["unused_library_members"] = unused_library_members;
     summary["ambiguous_library_members"] = ambiguous_library_members;
     summary["ambiguous_libraries"] = ambiguous_libraries;
@@ -6277,6 +6284,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
              << summary["not_compared"].get<std::size_t>() << " not compared because their module has no rebuilt object";
     text << '\n';
     if (const auto matching = counts["bytes_match"]) text << matching << " bytes match (size unknown)\n";
+    text << repeated_base_flags_text(repeated_base_flags);
     text << image_figures_text(summary) << '\n';
     if (!options.focus_object)
         text << "Overview: " << overview_bytes["matched"] << " matched, " << overview_bytes["differing"] << " differing, "

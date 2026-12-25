@@ -78,6 +78,7 @@
 - The list of symbols to pair with now opens only when your object was read whole and does not have the function.
 - Rebuilding a library no longer closes the open function of that library.
 - The message that an object is gone disappears when the object is back.
+- An RTTI class hierarchy descriptor (`??_R3`) from VC6 now counts as exact when only the flag for a repeated base class differs and the class has a repeated base class on both sides. It is a flag that VC6 sets or leaves out regardless of the class. The row has the mark `F` if the rest of it is equal, and reports give the number of these records. If a side can't be checked, the flag still counts and the row says why.
 
 ## 0.4.4
 

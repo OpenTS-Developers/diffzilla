@@ -19,5 +19,6 @@ struct UnifiedDiffOptions {
 // Comparison rows as a unified diff, for issues and chat. Row equality comes
 // from the comparison, not from the text, so a moved but equal instruction is
 // context. Lines carry no offsets; each hunk header names the target offset.
+// The notes of the rows come first, also those of equal rows.
 std::string unified_diff(std::span<const Row> rows, const UnifiedDiffOptions& options = {});
 } // namespace diffzilla::diff

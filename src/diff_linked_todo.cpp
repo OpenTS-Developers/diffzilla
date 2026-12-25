@@ -1652,6 +1652,8 @@ class Walk
                     item.change = std::to_string(charge.cause) + " B";
                     if (rows_[n].strict && (rows_[n].linked || !bare_numbered_name(rows_[n].name)))
                         item.detail = percent_text(*rows_[n].strict) + " match";
+                    if (rows_[n].flag_ignored)
+                        item.detail += (item.detail.empty() ? "" : ", ") + std::string("apart from a flag that VC6 sets or leaves out regardless of the class");
                     if (!charge.import_detail.empty())
                         item.detail += (item.detail.empty() ? "" : ", ") + charge.import_detail;
                 }
@@ -1866,6 +1868,7 @@ LinkedTodoSymbols todo_symbols(const nlohmann::json& report, const NativeTaskCon
             value.kind = text(row, "kind");
             value.state = text(row, "state");
             value.linked = text(row, "pairing_rule") == "link";
+            value.flag_ignored = row.contains("repeated_base_flag_ignored");
             value.input = text(row, "linked_input_id");
             if (const auto input = unit_inputs.find(unit); value.input.empty() && input != unit_inputs.end())
                 value.input = input->second;

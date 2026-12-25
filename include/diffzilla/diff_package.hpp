@@ -64,8 +64,9 @@ public:
     SymbolInput read_base(const PackageSymbol& target, const Object& rebuilt, std::size_t symbol_index,
         const NativeTaskControl* control = nullptr) const;
     // What a comparison in the project does by its compiler's rules: fill at the ends, and constants without a name, which
-    // need the original. Nothing for a package that gives no compiler.
-    void apply_compiler_rules(const PackageSymbol&, SymbolInput& target, SymbolInput& base, const Object& rebuilt,
+    // need the original. For a package that gives no compiler, only the rule for the repeated-base flag of VC6, if the files
+    // show that compiler. `base_index` is the symbol of `base` in `rebuilt`.
+    void apply_compiler_rules(const PackageSymbol&, SymbolInput& target, SymbolInput& base, const Object& rebuilt, std::size_t base_index,
         const PeImage* image, const NativeTaskControl* control = nullptr) const;
     void resolve_references(SymbolInput&, std::string_view unit, const NativeTaskControl* control = nullptr) const;
 private:

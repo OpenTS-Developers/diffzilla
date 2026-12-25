@@ -28,7 +28,15 @@ namespace diffzilla::gui
 QString va_text(std::uint64_t rva, std::uint32_t image_base); // session.cpp
 inline constexpr auto diff_row_legend = "Row marks: \u2260 arguments differ, ~ instruction differs, \u2212 only in the original, + only in your object. "
                                         "The same operand value has the same colour on both sides, so you can follow it when it moves. "
+                                        "F only a flag differs that VC6 sets or leaves out regardless of the class, and it doesn't count. "
                                         "An amber name with a dotted underline was read from the original's bytes: the mapping has no reference there.";
+// Adds the lines that aren't there yet: a note about one row is also an annotation of the whole comparison.
+inline void add_new_lines(QStringList& lines, const QStringList& more)
+{
+    const auto before = lines;
+    for (const auto& line : more)
+        if (!before.contains(line)) lines.push_back(line);
+}
 inline constexpr auto bytes_match_tip =
     "Every byte of your object's symbol matches the original. The original's size is unknown, so this is counted separately from Exact.";
 // The same, and what the mapping needs for the size to become known. `missing` is the row's size_missing.
@@ -579,6 +587,10 @@ class DiffModel final : public QAbstractTableModel
     Side sides_[2];
     std::unordered_map<int, int> branch_hues_;
 };
+namespace diff_rows_detail {
+// An equal row with a flag that differs and doesn't count. The row's note says which.
+inline bool ignored_flag(const diff::Row& row) { return !row.note.empty() && row.change == diff::Change::Equal; }
+}
 // Target rows at the end that do nothing and have no counterpart: padding the mapping's inferred end ran into.
 inline std::size_t trailing_filler_rows(std::span<const diff::Row> rows)
 {
@@ -753,6 +765,9 @@ class DiffDelegate final : public QStyledItemDelegate
                 // Not a mapping matter: the same instruction, assembled to other bytes.
                 painter->setPen(colors.text_muted);
                 painter->drawText(QPointF(at.cause, baseline), "E");
+            } else if (diff_rows_detail::ignored_flag(row)) {
+                painter->setPen(colors.text_muted);
+                painter->drawText(QPointF(at.cause, baseline), "F");
             }
             if (model_.bytes_shown())
                 paint_bytes(*painter, metrics, QPointF(at.bytes, baseline), row, *line, index.column());

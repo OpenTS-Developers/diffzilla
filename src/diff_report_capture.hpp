@@ -66,6 +66,15 @@ inline Json totals_json(const ReportTotals& t)
             {"extent_confirmed", t.extent_confirmed},
             {"fully_matched", t.fully_matched}};
 }
+// How many counted definitions are exact because the flag for a repeated base class doesn't count.
+template <class Records> std::size_t repeated_base_flags_ignored(const Records& records)
+{
+    return static_cast<std::size_t>(std::count_if(records.begin(), records.end(), [](const Json& row) {
+        const auto state = row.find("state");
+        const auto* text = state == row.end() ? nullptr : state->template get_ptr<const Json::string_t*>();
+        return row.contains("repeated_base_flag_ignored") && row.value("count_symbol", true) && text && *text == "exact";
+    }));
+}
 inline const char* kind_name(ReportKind kind)
 {
     return kind == ReportKind::Code ? "code" : kind == ReportKind::Data ? "data" : "padding";
@@ -412,6 +421,8 @@ struct Capture {
                         {"rows_complete", displayed.rows_complete()}});
         if (!result.extent_settled_by.empty())
             e.value["extent_settled_by"] = result.extent_settled_by;
+        if (result.repeated_base_flag_ignored)
+            e.value["repeated_base_flag_ignored"] = true;
         if (comparison.row_limit) {
             Json rows = Json::array();
             for (const auto& row : displayed.rows) {
@@ -428,6 +439,7 @@ struct Capture {
                                 {"base", line(row.base)},
                                 {"causes", row.causes}});
                 if (!row.encoding.empty()) rows.back()["encoding"] = row.encoding;
+                if (!row.note.empty()) rows.back()["note"] = row.note;
                 if (displayed.masked) {
                     auto& rendered = rows.back();
                     rendered["masked_change"] =
@@ -450,11 +462,13 @@ struct Capture {
                 return Json{{"offset", l->offset}, {"length", l->length}, {"text", text}};
             };
             Json rows = Json::array();
-            for (const auto& row : view.rows)
+            for (const auto& row : view.rows) {
                 rows.push_back({{"change", static_cast<int>(row.change)},
                                 {"target", line(row.target)},
                                 {"base", line(row.base)},
                                 {"causes", row.causes}});
+                if (!row.note.empty()) rows.back()["note"] = row.note;
+            }
             e.value["data_view"] = {{"mode", data_view_mode_name(data_view.mode)},
                                     {"encoding", string_encoding_name(data_view.encoding)},
                                     {"word_size", data_view.word_size},

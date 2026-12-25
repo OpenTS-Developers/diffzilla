@@ -162,6 +162,7 @@ SymbolInput slice(const DataRecordScopeData& data, std::uint64_t offset, std::ui
         result.native_symbol = source.native_symbol;
         result.native_member = source.native_member;
         result.native_emission = source.native_emission;
+        result.repeated_base_flag = source.repeated_base_flag;
     }
     result.native_owner = source.native_owner;
     result.native_unit = source.native_unit;

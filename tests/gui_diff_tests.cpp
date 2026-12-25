@@ -1155,6 +1155,54 @@ private slots:
         // Leaving padding out doesn't prove where a name ends.
         QVERIFY2(status->text().contains("size unconfirmed"), qPrintable(status->text()));
     }
+    void the_details_give_a_note_about_a_row_once()
+    {
+        QTemporaryDir directory; QVERIFY(directory.isValid());
+        testing::DiffFixture fixture(native_path(directory.path()));
+        std::vector<std::byte> bytes(std::filesystem::file_size(fixture.image_path));
+        {
+            std::ifstream input(fixture.image_path, std::ios::binary);
+            input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        // An RTTI class hierarchy descriptor whose attributes differ in the repeated-base flag.
+        for (unsigned n = 0; n < 16; ++n) bytes[testing::SyntheticPe::at(0x2100) + n] = std::byte(n == 4 ? 1 : n == 8 ? 3 : 0);
+        {
+            std::ofstream output(fixture.image_path, std::ios::binary);
+            output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        auto project = create_project(parse_pe(bytes), "Flag", "original.exe");
+        project.schema_version = 3;
+        project.required_features["toolchain"] = 1;
+        project.toolchain = "msvc6";
+        const auto section_id = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x2000; })->id;
+        project.modules = fixture.project.modules;
+        project.contributions = {{"record-data", "unit", section_id, Rva{0x2100}, 16, SectionKind::ReadOnlyData, 4}};
+        project.symbols = {{"record", "??_R3Child@@8", {}, "record-data", Rva{0x2100}, SymbolBinding::External, SymbolKind::Data, 16}};
+        const auto root = native_path(directory.path()) / "flag";
+        save_project_new(project, root);
+        testing::codeview::Bytes data;
+        for (unsigned n = 0; n < 16; ++n) data.u(n == 4 ? 5u : n == 8 ? 3u : 0u, 1);
+        testing::PdbDiffFixture::write(fixture.object_path, testing::codeview::coff(
+            {{".rdata", data, 0x40300040, {}}}, {{"??_R3Child@@8", 0, 1, 2}}));
+        MainWindow mapper;
+        mapper.open_project(text(root.generic_string()), text(fixture.image_path.generic_string()));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        mapper.findChild<QAction*>("showDiffAction")->trigger();
+        auto window = compare::object(mapper); QVERIFY(window);
+        window.follow_symbol("record", "unit");
+        window.open_object(text(fixture.object_path.generic_string()));
+        auto* explain = window->findChild<QPlainTextEdit*>("diffExplain");
+        auto* rows = window->findChild<QTableView*>("diffRows");
+        QVERIFY(explain && rows);
+        const QString note = "Only value 4 differs";
+        QTRY_VERIFY2_WITH_TIMEOUT(explain->toPlainText().contains(note), qPrintable(explain->toPlainText()), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(rows->model()->rowCount() > 0, 15000);
+        rows->setCurrentIndex({});
+        rows->setCurrentIndex(rows->model()->index(0, 0));
+        // The details of the selected row start with its bytes.
+        QTRY_VERIFY2_WITH_TIMEOUT(explain->toPlainText().startsWith("Original: "), qPrintable(explain->toPlainText()), 15000);
+        QVERIFY2(explain->toPlainText().count(note) == 1, qPrintable(explain->toPlainText()));
+    }
     void a_symbol_the_object_lacks_names_its_module_and_not_the_objects_id()
     {
         QTemporaryDir directory; QVERIFY(directory.isValid());

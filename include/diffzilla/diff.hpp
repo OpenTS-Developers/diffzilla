@@ -406,6 +406,12 @@ struct UnnamedMatch {
     bool text_only = false; // A text is the same up to its zero, but not the bytes after it. That is no match.
     auto operator<=>(const UnnamedMatch&) const = default;
 };
+// Two RTTI class hierarchy descriptors whose `attributes` differ only in the value for a repeated base class
+// (match_repeated_bases).
+struct RepeatedBaseFlag {
+    bool both_sides = false; // Both classes have a base class more than once, so the difference doesn't count.
+    std::string reason;      // Otherwise, why it counts.
+};
 struct SymbolInput {
     std::string name;
     StableId native_symbol, native_owner;
@@ -417,6 +423,7 @@ struct SymbolInput {
     std::vector<Reference> references;
     std::vector<BranchPlace> branch_places; // By offset.
     std::vector<UnnamedMatch> unnamed_matches; // Sorted. Of the original side only.
+    std::optional<RepeatedBaseFlag> repeated_base_flag; // Of the original side only.
     std::vector<std::string> diagnostics;
     // Declared non-executable ranges within code storage. They neither trim
     // the extent nor mask bytes, and do not establish their own proof.
@@ -506,6 +513,8 @@ struct Row {
     std::optional<Change> masked_change;
     std::vector<std::string> masked_causes;
     std::uint16_t target_masked_bytes = 0, base_masked_bytes = 0;
+    // Something else to know about the row, whether or not it differs. Not a mapping cause.
+    std::string note;
 };
 struct Criteria {
     bool name = true, mapped_address = false, data_value = false;
@@ -642,6 +651,9 @@ struct Result {
     std::vector<OperandLink> operand_links;
     // The constants with no name that made a field equal. Another function can still show that one is in the wrong place.
     std::vector<UnnamedMatch> unnamed_links;
+    // The difference in the value for a repeated base class doesn't count (RepeatedBaseFlag::both_sides).
+    bool repeated_base_flag_ignored = false;
+    std::string repeated_base_flag_note; // Also when it counts.
     std::optional<CodeStatistics> code_statistics;
     std::optional<MaskedMeasures> masked;
     bool complete = true, extent_confirmed = false, placement_matches = true;

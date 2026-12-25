@@ -10,6 +10,7 @@
 #include "portable_path.hpp"
 #include "sha256.hpp"
 #include "diff_unnamed_data.hpp"
+#include "diff_repeated_bases.hpp"
 #include "storage_padding.hpp"
 #include "table_leads.hpp"
 #include "json.hpp"
@@ -1404,9 +1405,10 @@ SymbolInput Package::read_base(const PackageSymbol& target, const Object& rebuil
     return input;
 }
 void Package::apply_compiler_rules(const PackageSymbol& symbol, SymbolInput& target, SymbolInput& base, const Object& rebuilt,
-    const PeImage* image, const NativeTaskControl* control) const
+    std::size_t base_index, const PeImage* image, const NativeTaskControl* control) const
 {
     const auto& compiler=identity().compiler;
+    match_repeated_bases(target,base,rebuilt,base_index,image,compiler,control);
     if(compiler.empty())return;
     trim_fill(target,base,object(symbol.unit).symbols()[symbol.object_index].function(),compiler,control);
     if(data_->places.empty()) {

@@ -269,7 +269,7 @@ void a_package_knows_the_named_globals_of_its_project()
             const auto& symbol = package.select(package.units()[0].id, "first_");
             auto target = package.input(symbol);
             auto base = package.read_base(symbol, object, package.select_base_pair(symbol, object).index);
-            package.apply_compiler_rules(symbol, target, base, object, &image);
+            package.apply_compiler_rules(symbol, target, base, object, d::find_definition(object, base.name).value(), &image);
             d::CompareOptions options;
             options.toolchain = package.identity().compiler;
             return d::compare(target, base, options);

@@ -2588,7 +2588,7 @@ void LinkedExePage::explain()
     }
     const int row = symbol_view_->selection().row();
     if (row >= 0 && row < symbol_view_->row_count())
-        lines += symbol_view_->row_lines(row);
+        add_new_lines(lines, symbol_view_->row_lines(row));
     lines.push_back(diff_row_legend);
     lines.push_back("Shows the linked bytes already read. PE rule masks apply only to whole-file reporting.");
     explain_->setPlainText(pane_text(lines.join('\n'), 256 * 1024));

@@ -1,3 +1,4 @@
+#include "diff_repeated_bases.hpp"
 #include "diff_incomplete_cause.hpp"
 #include "diff_report_package.hpp"
 #include "diff_mask_support.hpp"
@@ -306,7 +307,7 @@ struct Builder : Capture {
             }
             paired = pair.index;
             auto base = package.read_base(symbol, *rebuilt, pair.index, control);
-            package.apply_compiler_rules(symbol, target, base, *rebuilt, original_image, control);
+            package.apply_compiler_rules(symbol, target, base, *rebuilt, pair.index, original_image, control);
             base_size = base.size;
             auto opts = comparison;
             std::optional<ProjectMaskBinding> binding;
@@ -859,6 +860,8 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                   {"sections", summary.sections},
                   {"symbols", summary.records}};
     document["score_basis"] = report.effective_totals ? (builder.padding_active?"masked-and-padding":"masked") : (builder.padding_active?"padding":"raw");
+    const auto repeated_base_flags = repeated_base_flags_ignored(document.at("symbols"));
+    document["repeated_base_flags_ignored"] = repeated_base_flags;
     document["effective_summary"] = totals_json(summary.masked->effective);
     document["mask_coverage"] = mask_coverage_json(*summary.masked);
     document["masks"] = std::move(mask_info);
@@ -885,6 +888,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
          << "% code-only\n";
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
         text << matching << " bytes match (size unknown)\n";
+    text << repeated_base_flags_text(repeated_base_flags);
     text << set_aside_text(report.totals, unused_own, comdat_warnings);
     text << unproven_exact_text(unproven);
     text << initializer_pairing_text(document.at("initializer_pairing"));

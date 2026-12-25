@@ -65,6 +65,8 @@ struct LinkedTodoRow {
     bool own = true;
     // Links paired it, so its number is no coincidence.
     bool linked = false;
+    // Its RTTI flag for a repeated base class differs and doesn't count in its score.
+    bool flag_ignored = false;
     // Zero bytes after it that its score left out. Not in base_bytes, though they still take up room.
     std::uint64_t padding = 0;
 };

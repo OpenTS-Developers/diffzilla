@@ -27,6 +27,7 @@ Each row has a mark in the left gutter, so you can see differences without relyi
 | `−` | Only in the original. |
 | `+` | Only in your object. |
 | `M` | The difference is caused by the mapping. See [Is it the mapping or the source?](compare-fixing.md#is-it-the-mapping-or-the-source) |
+| `F` | Only a flag differs that VC6 sets or leaves out regardless of the class, so it doesn't count. The mark appears only when the rest of the row is equal. See [The repeated-base flag](../reference/comparison-evidence.md#the-repeated-base-flag-in-rtti-records). |
 
 - The two columns share row alignment and scrolling. A blank cell means the instruction exists only on the other side. See [How rows line up](compare-scores.md#how-rows-line-up).
 - Differing arguments are coloured one by one. Click a token to highlight its occurrences on that side, click again to extend the highlight to both sides, and again to clear it. Escape clears highlights.

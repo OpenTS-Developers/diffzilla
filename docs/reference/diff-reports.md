@@ -142,6 +142,16 @@ Unproven exact scope sym-12 in unit mod-a (?f@@YAXXZ): target_bytes 3 and base_b
 
 A failed check points to a fault in diffzilla, not in your code. Include the row's `unproven_exact` field when you report it.
 
+### Ignored flags in RTTI records
+
+| Field | Meaning |
+|---|---|
+| `repeated_base_flag_ignored` | `true` on a row whose [repeated-base flag](comparison-evidence.md#the-repeated-base-flag-in-rtti-records) differs and doesn't count. Other rows don't have the field. An annotation gives both values. |
+| `repeated_base_flags_ignored` | How many exact symbols have such a flag, for the whole report. In image reports it is `summary.repeated_base_flags_ignored` and counts matched symbols. Rows with `count_symbol: false`, such as further copies of a COMDAT, have the row field but are not in this number. |
+| `note` | On an entry of `rows`: what else to know about it, such as this flag. It is not a mapping cause, so it isn't in `causes`. |
+
+If there are any, the text report has a line such as `24 RTTI records match apart from a flag that VC6 sets or leaves out regardless of the class`.
+
 ### Numbered names fields
 
 | Field | Meaning |
@@ -158,7 +168,7 @@ A failed check points to a fault in diffzilla, not in your code. Include the row
 
 ## Image reports
 
-Image mode JSON uses version 48 of the `diffzilla.image-report` schema (`schema_version`). Saved Project page results written by another version are not reused.
+Image mode JSON uses version 49 of the `diffzilla.image-report` schema (`schema_version`). Saved Project page results written by another version are not reused.
 
 | Field | Meaning |
 |---|---|

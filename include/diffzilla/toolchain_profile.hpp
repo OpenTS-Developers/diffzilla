@@ -34,6 +34,10 @@ struct ToolchainProfile {
     bool vc5_numbering = false;
     // RTTI base, hierarchy and locator records have the fixed sizes seen in VC5 and VC6 objects.
     bool fixed_rtti_records = false;
+    // Value 4 of `attributes` in an RTTI hierarchy record, which marks a class with a repeated base class, is set or left
+    // out regardless of the class. Results repeat between identical compiles, but an unrelated change can flip it, and what
+    // decides it is unknown. The rule applies to VC6. VC5 (11.00.7022) also leaves the value out, but isn't covered.
+    bool unreliable_repeated_base_flag = false;
     // Code reaches fs:[0] through the absolute symbol __except_list.
     bool except_list = false;
     JumpTables jump_tables = JumpTables::InFunction;
@@ -55,6 +59,7 @@ constexpr ToolchainProfile toolchain_profile(std::string_view compiler) noexcept
         profile.names = NameScheme::Microsoft;
         profile.vc5_numbering = compiler == "msvc5";
         profile.fixed_rtti_records = profile.except_list = true;
+        profile.unreliable_repeated_base_flag = compiler == "msvc6";
     } else if (compiler == "watcom10.5" || compiler == "watcom10.6") {
         profile.names = NameScheme::Watcom;
         profile.jump_tables = JumpTables::BeforeFunction;

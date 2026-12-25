@@ -1,5 +1,6 @@
 #include "diff_shared_input_limit.hpp"
 #include "diff_unnamed_data.hpp"
+#include "diff_repeated_bases.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_incomplete_cause.hpp"
 #include "diffzilla/diff_generated.hpp"
@@ -704,6 +705,8 @@ struct Builder : Capture {
             if (trim_fill(target, base, function_symbol(model, target.native_symbol), model.toolchain(), control))
                 e.value["extent_provisional"] = true;
             if (!options.linked_source) match_unnamed_data(target, base, *object, image, model.toolchain(), control);
+            match_repeated_bases(target, base, *object, pair.index, &image, model.toolchain(), control,
+                                 options.linked_source ? &options.linked_source->image() : nullptr);
             if (const auto left_out = rebuilt_size - base.size; left_out && target.storage != Storage::Code) {
                 // What it scored with the padding counted, so the report still has both.
                 auto padded = base;
@@ -2441,6 +2444,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                                           builder.options.linked_source->unbound_inputs() == 0;
         document["threshold_ready"] = report.threshold_ready;
     }
+    const auto repeated_base_flags = report_detail::repeated_base_flags_ignored(document.at("symbols"));
+    document["repeated_base_flags_ignored"] = repeated_base_flags;
     document["score_basis"] = report.effective_totals ? (builder.padding_active?"masked-and-padding":"masked") : (builder.padding_active?"padding":"raw");
     document["effective_summary"] = totals_json(summary.masked->effective);
     // Decompilation progress counts project units only; library units are
@@ -2491,6 +2496,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
         text << matching << " bytes match (size unknown)\n";
     text << "Project units: " << measured_text(report.measured) << '\n';
+    text << repeated_base_flags_text(repeated_base_flags);
     text << report_detail::set_aside_text(report.totals, unused_own, comdat_warnings);
     text << report_detail::unproven_exact_text(unproven);
     std::size_t unchecked = 0;

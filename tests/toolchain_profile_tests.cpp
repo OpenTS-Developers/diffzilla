@@ -59,7 +59,7 @@ TEST_CASE(profiles_answer_for_each_compiler)
 {
     for (const auto* id : {"", "generic", "msvc7", "vc6"}) {
         const auto profile = toolchain_profile(id);
-        need(profile.names == NameScheme::Unconfirmed && !profile.vc5_numbering && !profile.fixed_rtti_records && !profile.except_list
+        need(profile.names == NameScheme::Unconfirmed && !profile.vc5_numbering && !profile.fixed_rtti_records && !profile.unreliable_repeated_base_flag && !profile.except_list
                  && profile.jump_tables == JumpTables::InFunction && profile.function_fill == FunctionFill{}
                  && profile.feature_version == 1 && profile == ToolchainProfile{},
              "A compiler without rules got some: " + std::string(id));
@@ -67,14 +67,15 @@ TEST_CASE(profiles_answer_for_each_compiler)
     for (const auto* id : {"msvc5", "msvc6"}) {
         const auto profile = toolchain_profile(id);
         need(profile.names == NameScheme::Microsoft && profile.vc5_numbering == (std::string_view(id) == "msvc5")
-                 && profile.fixed_rtti_records && profile.except_list && profile.jump_tables == JumpTables::InFunction
+                 && profile.fixed_rtti_records && profile.unreliable_repeated_base_flag == (std::string_view(id) == "msvc6")
+                 && profile.except_list && profile.jump_tables == JumpTables::InFunction
                  && profile.function_fill == FunctionFill{} && profile.library_fill == FunctionFill{} && profile.module_alignment == 0
                  && profile.feature_version == 1,
              "The Microsoft rules changed");
     }
     for (const auto* id : {"watcom10.5", "watcom10.6"}) {
         const auto profile = toolchain_profile(id);
-        need(profile.names == NameScheme::Watcom && !profile.vc5_numbering && !profile.fixed_rtti_records && !profile.except_list
+        need(profile.names == NameScheme::Watcom && !profile.vc5_numbering && !profile.fixed_rtti_records && !profile.unreliable_repeated_base_flag && !profile.except_list
                  && profile.jump_tables == JumpTables::BeforeFunction && profile.feature_version == 2,
              "The Watcom rules changed");
         const auto text = [](const FunctionFill& fill) {

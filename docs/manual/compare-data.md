@@ -58,6 +58,8 @@ Sometimes the compiler allocates more bytes than the symbol uses. For a COMDAT w
 - **Use record bounds** compares the declared record on your object's side. The original's size is decided on its own.
 - **Full allocation** compares every byte of the allocation, including zero tails.
 
+In a VC6 program, an RTTI record named `??_R3…` can be exact although one byte of `attributes` differs. It is a flag that VC6 sets or leaves out regardless of the class, and the row says so. See [The repeated-base flag](../reference/comparison-evidence.md#the-repeated-base-flag-in-rtti-records).
+
 The scope line in **View > Details** shows the compared sizes, the full allocations and how many trailing bytes are unexplained. Unexplained tail bytes are compared and aren't assumed to be padding. The choice applies only to this page and isn't saved as a project default. A matching score doesn't confirm an uncertain original size.
 
 ## Read types from a PDB

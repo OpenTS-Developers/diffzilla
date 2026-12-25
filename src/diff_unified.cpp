@@ -61,7 +61,12 @@ std::string unified_diff(std::span<const Row> rows, const UnifiedDiffOptions& op
         return row.target && row.base &&
                (options.effective ? row.masked_change.value_or(row.change) : row.change) == Change::Equal;
     };
-    std::string out = "--- " + label(options.target_label) + "\n+++ " + label(options.base_label) + "\n";
+    std::string out;
+    // Patch tools ignore what is before "---".
+    for (const auto& row : rows)
+        if (!row.note.empty())
+            out += "note: " + label(row.note) + "\n";
+    out += "--- " + label(options.target_label) + "\n+++ " + label(options.base_label) + "\n";
     // Line numbers per side, 1-based, as each row contributes.
     std::vector<std::size_t> target_line(rows.size() + 1, 1), base_line(rows.size() + 1, 1);
     for (std::size_t n = 0; n < rows.size(); ++n) {

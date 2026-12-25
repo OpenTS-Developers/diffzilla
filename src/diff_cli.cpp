@@ -1,5 +1,6 @@
 #include "diff_shared_input_limit.hpp"
 #include "diff_unnamed_data.hpp"
+#include "diff_repeated_bases.hpp"
 #include "diff_annotation_json.hpp"
 #include "diff_library_paths.hpp"
 #include "diff_image_store.hpp"
@@ -316,7 +317,8 @@ int print_diff(const diff::SymbolInput& target, const diff::SymbolInput& base, c
             {"target_length",row.target?nlohmann::json(row.target->length):nlohmann::json(nullptr)},
             {"base_length",row.base?nlohmann::json(row.base->length):nlohmann::json(nullptr)},
             {"target_source_line",row.target && row.target->source_line?nlohmann::json(*row.target->source_line):nlohmann::json(nullptr)},
-            {"base_source_line",row.base && row.base->source_line?nlohmann::json(*row.base->source_line):nlohmann::json(nullptr)}});
+            {"base_source_line",row.base && row.base->source_line?nlohmann::json(*row.base->source_line):nlohmann::json(nullptr)},
+            {"note",row.note.empty()?nlohmann::json(nullptr):nlohmann::json(row.note)}});
         context["weak_reference_rules"]={{"version",diff::weak_reference_rule_version},
             {"resolver_contracts",true},{"link_resolution",false},{"native_projections",context.value("source",std::string{})=="saved"
                 || (context.value("source",std::string{})=="package" && context.value("weak_externals",false))}};
@@ -363,6 +365,7 @@ int print_diff(const diff::SymbolInput& target, const diff::SymbolInput& base, c
             {"target_unreachable_filler",filler(target)}, {"base_unreachable_filler",filler(base)}});
         if (result.bytes_match_size_unknown) context["state"] = "bytes-match";
         if (!result.extent_settled_by.empty()) context["extent_settled_by"] = result.extent_settled_by;
+        if (result.repeated_base_flag_ignored) context["repeated_base_flag_ignored"] = true;
         std::cout << context.dump(2,' ',false,nlohmann::json::error_handler_t::replace) << '\n';
     } else {
         if (context.at("source").get_ref<const nlohmann::json::string_t&>() == "package") std::cout << "Package " << context.at("export_id").get<std::string>()
@@ -1331,6 +1334,7 @@ int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::st
         base.annotations.push_back("Paired by the number alone, which says nothing about which definition this is. An object report pairs it by what refers to it. Use --base-symbol to choose one.");
     diff::trim_fill(target,base,diff::function_symbol(model,target.native_symbol),model.toolchain());
     diff::match_unnamed_data(target,base,object,image,model.toolchain());
+    diff::match_repeated_bases(target,base,object,selected.index,&image,model.toolchain());
     // A type-build hint labels the result; base.debug_type stays the rebuilt object's own.
     nlohmann::json type_hint=nullptr;
     if(options.contains("--type-object")) {
@@ -1496,7 +1500,7 @@ int compare_package_symbol(const std::filesystem::path& directory, const std::ma
         if (!package.identity().post_link_patches) diff::capture_real_literal_values(target,*image);
     }
     const bool image_verified = image.has_value();
-    package.apply_compiler_rules(selected,target,base,object,image?&*image:nullptr);
+    package.apply_compiler_rules(selected,target,base,object,pair.index,image?&*image:nullptr);
     diff::CompareOptions comparison_options;
     comparison_options.toolchain = compiler;
     comparison_options.analyze_data_padding=output.data_scope!="allocation";

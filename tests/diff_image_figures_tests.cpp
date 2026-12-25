@@ -283,7 +283,7 @@ TEST_CASE(archive_members_need_normal_pairing_or_a_named_module)
     auto options = f.options();
     const auto first = d::image_mode_report(f.model, f.image, options);
     const auto report = Json::parse(first.json);
-    need(report.at("schema_version") == 48, "Image schema 48 takes a name behind the end of a stored target");
+    need(report.at("schema_version") == 49, "Image schema 49 has the rule for the repeated-base flag of VC6");
     need(report.at("summary").contains("unused_library_members"), "Unused members must be reported");
     need(report.at("summary").at("unused_library_members") == 1, "Exactly one unused member");
     std::size_t members = 0;

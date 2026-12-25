@@ -1184,6 +1184,18 @@ diff_record_failure	Release	fault
 diff_record_workflow	*	core
 diff_records.tests	*	core
 diff_records.typed_allocations	*	core
+diff_repeated_bases.a_class_without_a_repeated_base_differs	*	core
+diff_repeated_bases.a_further_copy_is_not_in_the_count	*	core
+diff_repeated_bases.a_linked_executable_gives_its_own_base_classes	*	core
+diff_repeated_bases.a_malformed_list_shows_nothing	*	core
+diff_repeated_bases.a_package_needs_the_original	*	core
+diff_repeated_bases.a_saved_mask_still_works	*	core
+diff_repeated_bases.a_shared_virtual_base_is_there_once	*	core
+diff_repeated_bases.base_classes_that_cannot_be_read_differ	*	core
+diff_repeated_bases.only_vc6_is_covered	*	core
+diff_repeated_bases.other_bits_and_fields_count	*	core
+diff_repeated_bases.reports_count_the_records	*	core
+diff_repeated_bases.the_flag_is_ignored_when_both_sides_repeat_a_base	*	core
 diff_replica_failure	Release	fault
 diff_replica_workflow	*	core
 diff_replicas.tests	*	core
@@ -1695,6 +1707,7 @@ gui_diff.session_generation_refuses_names_after_an_unrelated_mapping_edit	Releas
 gui_diff.setup_details_and_sidebar_stay_quiet_until_needed	Release	gui
 gui_diff.shared_defaults_do_not_copy_or_silently_override_this_machine	Release	gui
 gui_diff.symbols_sort_by_score_and_stepping_can_skip_full_matches	Release	gui
+gui_diff.the_details_give_a_note_about_a_row_once	Release	gui
 gui_diff.the_may_change_indicator_lists_each_reason_and_warns_while_unfinished	Release	gui
 gui_diff.the_modules_list_reads_in_binary_order_in_folders_and_a_unit_can_be_marked_complete	Release	gui
 gui_diff.the_sidebar_lists_definitions_not_line_records	Release	gui
@@ -1737,6 +1750,7 @@ gui_failed_build.other_pages_do_not_lose_a_missing_object	*	gui
 gui_failed_build.project_defaults_do_not_lose_the_last_scores	*	gui
 gui_diff_latency	*	gui
 gui_function_diff_view.a_row_only_in_the_original_has_no_source_line	*	gui
+gui_function_diff_view.an_ignored_flag_is_marked_on_its_row	*	gui
 gui_function_diff_view.an_unknown_size_says_what_the_mapping_needs	*	gui
 gui_function_diff_view.delayed_data_render_discards_previous_follow_request	*	gui
 gui_function_diff_view.different_names_that_read_the_same_stay_raw	*	gui

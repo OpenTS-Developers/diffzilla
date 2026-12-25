@@ -173,7 +173,7 @@ d::Result package_result(const d::Package& package, std::string_view function, c
     const auto object = d::parse_coff(yours.object(), d::object_limits(package.identity().compiler));
     auto target = package.input(symbol);
     auto base = package.read_base(symbol, object, package.select_base_pair(symbol, object).index);
-    package.apply_compiler_rules(symbol, target, base, object, &image);
+    package.apply_compiler_rules(symbol, target, base, object, d::find_definition(object, base.name).value(), &image);
     d::CompareOptions options;
     options.toolchain = package.identity().compiler;
     return d::compare(target, base, options);

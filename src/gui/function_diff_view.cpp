@@ -592,6 +592,7 @@ QStringList FunctionDiffView::row_lines(int index) const
     if(frame_.replicas && row.target)for(const auto& hint:diff::replica_descriptions(
         *frame_.replicas,diff::MaskSpan{row.target->offset,row.target->length}))lines.push_back(text(hint));
     for (const auto& cause : row.causes) lines.push_back(text(cause));
+    if (!row.note.empty()) lines.push_back(text(row.note));
     if (!row.encoding.empty()) lines.push_back("Same instruction, different encoding: " + text(row.encoding));
     const auto masks=mask_details(frame_.masks.get(),&row);if(!masks.isEmpty())lines.push_back(masks);
     if(diff::scored_result(*frame_.result).masked)for(const auto& cause:row.masked_causes)lines.push_back("Effective cause: "+text(cause));
@@ -943,6 +944,7 @@ bool FunctionDiffView::eventFilter(QObject* watched, QEvent* event)
             if (lines.isEmpty()) lines = row_lines(row);
             else {
                 for (const auto& cause : shown.causes) lines.push_back(text(cause));
+                if (!shown.note.empty()) lines.push_back(text(shown.note));
                 if (!shown.encoding.empty()) lines.push_back("Same instruction, different encoding: " + text(shown.encoding));
             }
             if (!index.column() && shown.target)

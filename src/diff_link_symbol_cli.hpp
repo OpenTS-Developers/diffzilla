@@ -7,6 +7,7 @@
 #include "diff_link_project.hpp"
 #include "diff_link_map_json.hpp"
 #include "diff_mask_json.hpp"
+#include "diff_repeated_bases.hpp"
 #include "switch_storage_v2.hpp"
 #include <sstream>
 namespace diffzilla::diff
@@ -115,6 +116,7 @@ inline LinkedSymbolComparison compare_selected_linked_symbol(
         out.base.input.annotations.push_back("Paired by the number alone, which says nothing about which definition this is. A linked report pairs it by what refers to it. Use --base-symbol to choose one.");
     const bool function = function_symbol(model, out.target.native_symbol);
     (void)trim_fill(out.target, out.base.input, function, model.toolchain(), control);
+    match_repeated_bases(out.target, out.base.input, object, out.pair.index, &original, model.toolchain(), control, &linked);
     if (base_name && paired_by_links(out.target.name, function ? SymbolKind::Function : SymbolKind::Data))
         settle_linked_extent(out.target, out.base.input);
     out.options = configured_options(preferences ? with_effective_preferences(model.diff_configuration(), *preferences)
@@ -204,7 +206,8 @@ inline nlohmann::json linked_symbol_json(const LinkedSymbolComparison& v, bool s
              {"masked_change", row.masked_change ? Json(static_cast<unsigned>(*row.masked_change)) : Json(nullptr)},
              {"masked_causes", row.masked_causes},
              {"target_masked_bytes", row.target_masked_bytes},
-             {"base_masked_bytes", row.base_masked_bytes}});
+             {"base_masked_bytes", row.base_masked_bytes},
+             {"note", row.note.empty() ? Json(nullptr) : Json(row.note)}});
     const auto resolution = [](const MaskResolution& value) {
         Json findings = Json::array(), spans = Json::array();
         for (const auto& f : value.findings)
@@ -308,6 +311,7 @@ inline nlohmann::json linked_symbol_json(const LinkedSymbolComparison& v, bool s
     }
     if (result.bytes_match_size_unknown) out["state"] = "bytes-match";
     if (!result.extent_settled_by.empty()) out["extent_settled_by"] = result.extent_settled_by;
+    if (result.repeated_base_flag_ignored) out["repeated_base_flag_ignored"] = true;
     return out;
 }
 inline std::string linked_symbol_text(const LinkedSymbolComparison& v, bool show_padding)
@@ -336,6 +340,7 @@ inline std::string linked_symbol_text(const LinkedSymbolComparison& v, bool show
         out << format_data_statistics(*r.data_statistics) << '\n';
     for (const auto& message : r.diagnostics)
         out << "note: " << linked_symbol_escape(message) << '\n';
+    if (!v.result.repeated_base_flag_note.empty()) out << "note: " << linked_symbol_escape(v.result.repeated_base_flag_note) << '\n';
     const auto line = [&](const std::optional<Line>& value) {
         if (value)
             for (const auto& token : value->tokens)

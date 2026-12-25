@@ -299,6 +299,60 @@ private slots:
         rows->setCurrentIndex(rows->model()->index(gap+1,0));
         QCOMPARE(view.selected_source_line(),std::optional<std::uint32_t>(4));
     }
+    void an_ignored_flag_is_marked_on_its_row() {
+        auto original = std::make_shared<diff::SymbolInput>();
+        original->name = "??_R3Child@@8";
+        original->storage = diff::Storage::Data;
+        original->bytes.resize(16);
+        original->bytes[4] = std::byte{1};
+        original->bytes[8] = std::byte{3};
+        original->size = 16;
+        auto object = std::make_shared<diff::SymbolInput>(*original);
+        object->bytes[4] = std::byte{5};
+        const auto show = [&](FunctionDiffView& view, bool ignored) {
+            original->repeated_base_flag = diff::RepeatedBaseFlag{ignored, ignored ? "" : "the class has no base class more than once"};
+            const auto result = std::make_shared<const diff::Result>(diff::compare(*original, *object));
+            view.install({std::make_shared<diff::SymbolInput>(*original), object, result, {}, {}}, false);
+            view.project_rows(std::make_shared<const diff::DataView>(diff::render_data_view(*original, *object, *result, {})));
+            view.resize(700, 260); // As narrow as beside other panels.
+            view.show();
+        };
+        FunctionDiffView view({}, nullptr);
+        show(view, true);
+        const auto rows = view.projected_rows();
+        QVERIFY(!rows.empty());
+        QVERIFY(rows[0].causes.empty()); // M would say that the mapping causes a difference.
+        QVERIFY(diff_rows_detail::ignored_flag(rows[0]));
+        QVERIFY(view.row_lines(0).join('\n').contains("doesn't count"));
+        // It can be seen on the row, without a selection or the pointer there. Your object's bytes are the same both times.
+        auto* table = testing::compare::WorkerProbe::view_rows(view);
+        table->setCurrentIndex({});
+        const auto marked = table->viewport()->grab().toImage();
+        original->bytes[4] = std::byte{5};
+        FunctionDiffView equal({}, nullptr);
+        show(equal, true);
+        auto* plain = testing::compare::WorkerProbe::view_rows(equal);
+        plain->setCurrentIndex({});
+        QVERIFY(!diff_rows_detail::ignored_flag(equal.projected_rows()[0]));
+        const auto unmarked = plain->viewport()->grab().toImage();
+        const auto area = [&](const QTableView& shown, const QImage& image) {
+            const auto cell = shown.visualRect(shown.model()->index(0, 1));
+            const auto scale = image.devicePixelRatio();
+            return image.copy(QRect((cell.topLeft().toPointF() * scale).toPoint(), (cell.size().toSizeF() * scale).toSize()));
+        };
+        QCOMPARE(area(*table, marked).size(), area(*plain, unmarked).size());
+        QVERIFY(area(*table, marked) != area(*plain, unmarked));
+        original->bytes[4] = std::byte{1};
+        FunctionDiffView counts({}, nullptr);
+        show(counts, false);
+        QVERIFY(counts.projected_rows()[0].change != diff::Change::Equal);
+        QVERIFY(!diff_rows_detail::ignored_flag(counts.projected_rows()[0]));
+        QVERIFY(counts.row_lines(0).join('\n').contains("This difference counts"));
+        if (const auto folder = qEnvironmentVariable("DIFFZILLA_DIFF_AIDS_CAPTURE"); !folder.isEmpty()) {
+            QVERIFY(view.grab().save(QDir(folder).filePath("flag-ignored.png")));
+            QVERIFY(counts.grab().save(QDir(folder).filePath("flag-counts.png")));
+        }
+    }
     void masked_data_summary_counts_the_scored_bytes() {
         FunctionDiffView view({}, nullptr);
         auto original = std::make_shared<diff::SymbolInput>();

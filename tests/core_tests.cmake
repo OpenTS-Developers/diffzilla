@@ -179,6 +179,7 @@ diffzilla_add_test_entry(diff_ownerless_scale COMMAND diffzilla_diff_ownerless_t
     LABELS timing)
 diffzilla_add_test(table_leads LIBS diffzilla_diff_report_project INCLUDES src tests)
 diffzilla_add_test(diff_unnamed_data LIBS diffzilla_diff_report_project INCLUDES src tests JSON)
+diffzilla_add_test(diff_repeated_bases LIBS diffzilla_diff_report_project INCLUDES src tests JSON)
 diffzilla_add_test(constant_ranges LIBS diffzilla_diff_report_project INCLUDES src tests JSON)
 diffzilla_add_test(diff_mapped_place LIBS diffzilla_diff_report_project INCLUDES src tests)
 diffzilla_add_test(image_table_leads LIBS diffzilla_diff_report_project diffzilla_query diffzilla_rpc_codec INCLUDES src tests JSON)

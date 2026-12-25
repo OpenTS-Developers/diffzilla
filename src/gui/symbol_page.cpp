@@ -1,5 +1,6 @@
 #include "symbol_page.hpp"
 #include "diff_unnamed_data.hpp"
+#include "diff_repeated_bases.hpp"
 #include "diff_workspace.hpp"
 #include "project_page.hpp"
 #include "pair_picker_dialog.hpp"
@@ -2445,7 +2446,7 @@ void SymbolPage::refresh_package()
             : package->select_base_pair(symbol,object,{},&control);
         auto value = package->read_base(symbol,object,pair.index,&control);
         auto target = package->input(symbol, &control);
-        package->apply_compiler_rules(symbol,target,value,object,nullptr,&control);
+        package->apply_compiler_rules(symbol,target,value,object,pair.index,nullptr,&control);
         input->input = std::make_shared<const diff::SymbolInput>(std::move(target));
         value.pairing_rule = pair.rule;
         value.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));
@@ -3908,7 +3909,8 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
         const bool function=diff::function_symbol(input->revision,input->input->native_symbol);
         const bool provisional=diff::trim_fill(trimmed,rhs,function,input->revision.toolchain(),&control);
         if(input->image)diff::match_unnamed_data(trimmed,rhs,object,*input->image,input->revision.toolchain(),&control);
-        if(provisional || trimmed.size!=before || !trimmed.unnamed_matches.empty()
+        diff::match_repeated_bases(trimmed,rhs,object,pair.index,input->image.get(),input->revision.toolchain(),&control);
+        if(provisional || trimmed.size!=before || !trimmed.unnamed_matches.empty() || trimmed.repeated_base_flag
             || trimmed.annotations.size()!=input->input->annotations.size())
             input->input=std::make_shared<const diff::SymbolInput>(std::move(trimmed));
     }
@@ -4679,7 +4681,9 @@ void SymbolPage::show_row()
     const bool has_field = current_field() != nullptr;
     copy_field_name_->setEnabled(has_field); copy_field_address_->setEnabled(has_field);
     for (const auto& diagnostic : diff::scored_result(*result_).diagnostics) lines.push_back(symbol_detail_text(diagnostic));
-    for (const auto& annotation : diff::scored_result(*result_).annotations) lines.push_back(symbol_detail_text(annotation));
+    QStringList annotations;
+    for (const auto& annotation : diff::scored_result(*result_).annotations) annotations.push_back(symbol_detail_text(annotation));
+    add_new_lines(lines, annotations);
     if (capture_.source == DiffTargetSource::Package) lines.push_back("Read-only package. Mapping edits and project defaults do not change this source.");
     if (!current()) lines.push_back("Scores out of date. Refresh (F5) before editing or navigating.");
     explain_->setPlainText(lines.join('\n')); actions();

@@ -177,6 +177,24 @@ This page describes how comparisons treat special inputs: compiler preimages, ex
 
 CLI options are in [Padding and data scope](diff-command.md#padding-and-data-scope).
 
+## The repeated-base flag in RTTI records
+
+**What you see.** A class hierarchy descriptor (`??_R3`) reads as exact although `attributes` is 1 on one side and 5 on the other. If the rest of the row is equal, it has the mark `F`. Its tooltip and the details say why.
+
+Value 4 of `attributes` marks a class that has the same base class more than once. VC6 sets it or leaves it out regardless of the class. Identical compiles give the same result, but an unrelated change to the source can flip it. What decides it is unknown, so there is no known way to fix the difference in your source.
+
+### Rules
+
+- **Ignored** when nothing else in `attributes` differs and both classes have a base class more than once. The rest of the record, its size and its relocations are compared as usual.
+- **Virtual bases.** A virtual base that several bases share is in the list more than once, but the class has only one of it, and VC6 never sets value 4 for it. So an entry only counts as repeated when its descriptor also has value 2, for an ambiguous base. A base that is there both as a virtual and as an ordinary one is repeated.
+- **How the base classes are found.** From the base class array (`??_R2`) and the type of each base class descriptor (`??_R1`): in the original executable, and in your object through its relocations. In a linked comparison your side is read from your executable.
+- **Otherwise it counts,** and the row says why: a side has no base class more than once, or its base classes can't be read.
+- **Compiler.** The rule applies to VC6. VC5 (11.00.7022) also leaves the value out for such classes, but the rule doesn't cover it. Your object has to show VC6 in its `@comp.id` symbol. For the original, the project's compiler setting decides. Without that setting, the Rich header of the original has to list more objects from VC6's C++ compiler than from any other C or C++ compiler. VC6's C compiler, assemblers, imports and tools don't matter. This shows how most of the program was built, not which compiler made this record: a program from another compiler can have a few VC6 objects from a library. If the evidence is wrong for your program, [set the compiler](cli-project.md#set-compiler).
+- **Packages.** A package doesn't have the original's base classes. The flag counts unless you also give the original with `--image`.
+- **Masks.** A saved mask on the flag still works, but is no longer needed when the flag is ignored.
+
+Report fields: [`repeated_base_flag_ignored`](diff-reports.md#ignored-flags-in-rtti-records).
+
 ## Verified folded occurrences
 
 **What you see.** The Project and Object pages score folded code too: an object's definition of a folded declaration compares with the group's body, and its row's `pairing_rule` is `fold-emission`. **View > Details** shows emission and unit IDs.

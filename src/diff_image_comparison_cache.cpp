@@ -83,7 +83,7 @@ struct Key {
     {
         // Aggregate decomposition intentionally fails to compile when fields are
         // added. New dependencies must be encoded before the cache can build.
-        const auto& [name, symbol, owner, member, emission, unit, storage, address, size, extent, bytes, refs, places, unnamed,
+        const auto& [name, symbol, owner, member, emission, unit, storage, address, size, extent, bytes, refs, places, unnamed, repeated_base,
                      diagnostics, ranges, annotations, filler, pending, cut, section, grouped, stale, type, lines,
                      end_alignment, pairing_rule, lead, shared, charged] = value;
         (void)shared; // It decides what the references say, and those are encoded.
@@ -197,6 +197,13 @@ struct Key {
             n(at);
             n(text_only);
         });
+        // Only when set, so the keys of other symbols stay as before.
+        if (repeated_base) {
+            const auto& [both_sides, reason] = *repeated_base;
+            text("repeated-base-v1");
+            n(both_sides);
+            text(reason);
+        }
         sequence(places, [&](const BranchPlace& place) {
             const auto& [start, names, distance, other, statics, owned] = place;
             n(start);
@@ -316,7 +323,7 @@ struct Charge {
     }
     bool result(const Result& r, bool policy = false)
     {
-        if (!r.complete || !add(sizeof(Result) + 512) || !strings(r.diagnostics) ||
+        if (!r.complete || !add(sizeof(Result) + 512 + r.repeated_base_flag_note.capacity()) || !strings(r.diagnostics) ||
             !add(r.annotations.capacity(), sizeof(ComparisonAnnotation)) ||
             !add(r.name_operands.capacity(), sizeof(NameOperand)) || !add(r.rows.capacity(), sizeof(Row)) || !add(r.data_fields.capacity(), sizeof(DataFieldOutcome)) ||
             !add(r.padding_target_excluded.capacity() + r.padding_base_excluded.capacity(), sizeof(MaskSpan)))
@@ -326,7 +333,7 @@ struct Charge {
                 return false;
         for (const auto& row : r.rows)
             if (!line(row.target) || !line(row.base) || !strings(row.causes) || !strings(row.masked_causes)
-                || !add(row.encoding.capacity() + 1))
+                || !add(row.encoding.capacity() + row.note.capacity() + 2))
                 return false;
         if (r.padding &&
             !add(r.padding->target.established.capacity() + r.padding->base.established.capacity(), sizeof(MaskSpan)))

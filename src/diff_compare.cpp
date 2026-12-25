@@ -1,6 +1,7 @@
 #include "diff_incomplete_cause.hpp"
 #include "diff_operand_links.hpp"
 #include "diff_unnamed_data.hpp"
+#include "diff_repeated_bases.hpp"
 #include "absolute_reference.hpp"
 #include "compiler_fill.hpp"
 #include "diffzilla/diff.hpp"
@@ -2513,6 +2514,11 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         }
         result.row_count = static_cast<std::size_t>((std::max(visible_target,visible_base) + 15) / 16);
         auto field = fields.begin();
+        if (target.repeated_base_flag && only_repeated_base_flag_differs(target, base)) {
+            result.repeated_base_flag_ignored = target.repeated_base_flag->both_sides;
+            result.repeated_base_flag_note = repeated_base_flag_note(target, base);
+            result.annotations.push_back({result.repeated_base_flag_note});
+        }
         std::uint64_t code_equal_bytes = 0,masked_code_equal_bytes=0;
         std::size_t target_mask_cursor=0,base_mask_cursor=0;
         const auto ignored_at=[](const auto& spans,std::size_t& cursor,std::uint64_t at) {
@@ -2524,7 +2530,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             while (field != fields.end() && std::uint64_t(field->first) + 4 <= at) ++field;
             const bool relocated = field != fields.end() && field->first <= at;
             const bool backed = at < target.bytes.size() && at < base.bytes.size();
-            const bool equal = backed && (relocated ? field->second.equal : target.bytes[at] == base.bytes[at]);
+            const bool equal = backed && (relocated ? field->second.equal : target.bytes[at] == base.bytes[at]
+                || (at == repeated_base_flag_offset && result.repeated_base_flag_ignored));
             const bool padding_ignored=at>=visible_target && at>=visible_base;
             if(result.scored_data && !padding_ignored) {
                 auto& scored=*result.scored_data;++scored.compared_bytes;
@@ -2575,6 +2582,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 if(!equal && !ignored)*row.masked_change=!row.target?Change::BaseOnly:!row.base?Change::TargetOnly:Change::Arguments;
             }
             if (!equal) row.change = !row.target ? Change::BaseOnly : !row.base ? Change::TargetOnly : Change::Arguments;
+            if (at == repeated_base_flag_offset && !result.repeated_base_flag_note.empty()) row.note = result.repeated_base_flag_note;
             if (relocated && field->first == at && field->second.weak_difference) {
                 row.causes.push_back("Weak external contract differs");
                 if (result.masked && (target_masks.bits(field->first,4)|base_masks.bits(field->first,4))!=15)

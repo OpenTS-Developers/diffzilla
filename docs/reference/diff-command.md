@@ -40,7 +40,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | `--range RVA+SIZE` | O | An address range in place of `--symbol`. | |
 | `--mode image\|linked` | I, L | Selects image or linked mode. | |
 | `--format text\|json` | All | The output format. | `text` |
-| `--format unified` | S, O | The rows as a unified diff after one score line, ready to paste into an issue. | |
+| `--format unified` | S, O | The rows as a unified diff after one score line and any notes about rows, ready to paste into an issue. | |
 | `--format todo` | L | The [To do report](linked-comparison.md#to-do-report). | |
 | `--row-limit N` | S, O, A, PA: 0 to 100,000; L: 0 to 8,192 | How many display rows to include. Zero omits rows without omitting analysis. | S, O: 8,192. A, PA: no rows |
 | `--report NEW_FILE` | A, I, PA, L | Also writes the complete output to a new file ([report files](#report-files)). | |

@@ -1,4 +1,5 @@
 #include "diffzilla/diff_data_view.hpp"
+#include "diff_repeated_bases.hpp"
 #include "diff_typed_value.hpp"
 #include "../third_party/encoding-indexes/jis0208.hpp"
 #include <algorithm>
@@ -544,6 +545,8 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
       return true;
     if (const auto *field = field_at(fields, at))
       return !field->equal;
+    if (at == repeated_base_flag_offset && result.repeated_base_flag_ignored)
+      return false;
     return left.bytes[static_cast<std::size_t>(at)] !=
            right.bytes[static_cast<std::size_t>(at)];
   };
@@ -892,7 +895,7 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
     }
   };
   // Realigned rows pair the two sides' own offsets, so they are built on their own.
-  const bool realignable = options.realign && !masked && left.values_available && right.values_available &&
+  const bool realignable = options.realign && !masked && !result.repeated_base_flag_ignored && left.values_available && right.values_available &&
       left.bytes.size() == left.size && right.bytes.size() == right.size &&
       (options.mode == DataViewMode::Hex || options.mode == DataViewMode::Words);
   // A realign that was asked for and not done says why, so the rows are not taken as realigned.
@@ -1174,6 +1177,8 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
           row.masked_causes.push_back(cause);
       }
     }
+    if (at <= repeated_base_flag_offset && at + size > repeated_base_flag_offset && !result.repeated_base_flag_note.empty())
+      row.note = result.repeated_base_flag_note;
     for (unsigned side = 0; side < 2; ++side) {
       auto &line = side ? row.base : row.target;
       const auto &padding = side ? right_padding : left_padding;

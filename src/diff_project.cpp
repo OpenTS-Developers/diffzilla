@@ -1,5 +1,6 @@
 #include "symbol_lead.hpp"
 #include "diff_unnamed_data.hpp"
+#include "diff_repeated_bases.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_incomplete_cause.hpp"
 #include "diffzilla/diff_literals.hpp"
@@ -1698,6 +1699,7 @@ NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& ima
     auto pair = complete_with_object(*original, yours, image, listing, index, control);
     trim_fill(pair.original, yours, object.symbols()[base_index].function() && original->kind == SymbolKind::Function, model.toolchain(), control);
     match_unnamed_data(pair.original, yours, object, image, model.toolchain(), control);
+    match_repeated_bases(pair.original, yours, object, base_index, &image, model.toolchain(), control);
     if (pair.data_fields)
         std::erase_if(*pair.data_fields, [&](const detail::DataFieldEvidence& field) {
             return field.offset + 4ull > pair.original.size || field.offset + 4ull > pair.original.bytes.size();

@@ -501,6 +501,7 @@ struct ServiceJobs::State {
                         static_cast<diff::Change>(value.at("change").get<int>())};
                     if(const auto masked=value.find("masked_change"); masked!=value.end() && !masked->is_null())
                         row.masked_change=static_cast<diff::Change>(masked->get<int>());
+                    row.note=value.value("note",std::string{});
                     rows.push_back(std::move(row));
                 }
                 diff::UnifiedDiffOptions options;
