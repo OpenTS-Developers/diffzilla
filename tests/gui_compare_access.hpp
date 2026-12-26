@@ -269,6 +269,8 @@ struct WorkerProbe {
             .arg(w.open_object_first_).arg(w.open_first_run_).arg(w.suspended_).arg(w.drive_queued_).arg(!idle(w.runner_)).arg(!idle(w.stamp_runner_))
             .arg(w.writer_stamps_.size()).arg(slot(w.runs_->current), slot(w.runs_->background), slot(w.runs_->active), w.status_->text());
     }
+    // From here on, a changed file starts no comparison by itself.
+    static void hold_automatic_refresh(gui::ProjectPage& page) { page.debounce_->blockSignals(true); }
     static bool store_idle(const gui::ProjectPage& page) { return idle(page.scores_->store_runner_); }
     static const diff::ImageInputSnapshot& focused_inventory(const gui::ProjectScores& scores)
     {

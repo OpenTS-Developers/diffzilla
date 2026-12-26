@@ -1402,12 +1402,19 @@ class GuiWorkspaceRevisionTests final : public QObject
     void compare_object_reads_selected_output_only()
     {
         ws::Fixture f(false, true);
+        // The refresh that follows a changed file reads both objects. Without this it would start before this comparison
+        // ends on a slow machine.
+        testing::compare::WorkerProbe::hold_automatic_refresh(*f.window->project_page());
         f.write("ChangedFunction");
         f.write("ChangedPeer", "_ChangedPeerData", f.objects / "two/item.obj");
         auto *tree = f.window->findChild<QTreeView *>("workspaceTree");
         tree->setCurrentIndex(
             static_cast<ObjectTreeFilter *>(tree->model())->mapFromSource(f.tree().find("one/item.obj")));
         scope_reads = 0;
+        {
+            const std::lock_guard lock(scope_read_paths_mutex);
+            scope_read_paths.clear();
+        }
         detail::set_output_read_observer(observe_scope_read);
         const auto guard = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
         const auto before = f.window->frame();
@@ -1419,7 +1426,7 @@ class GuiWorkspaceRevisionTests final : public QObject
                        output_reads().readers_idle();
             },
             "Selected comparison did not finish");
-        QCOMPARE(scope_reads.load(), 1u);
+        QVERIFY2(scope_reads.load() == 1u, qPrintable(scope_read_paths.join(", ")));
         QCOMPARE(f.window->frame()->document["inputs"].toArray().size(), 2);
         for (const auto &value : f.window->frame()->symbols)
         {
