@@ -46,7 +46,7 @@ struct LeadCodeFixture {
     }
 
     // Table 0x0C, one slot for each number in `cases`; then `select_`, whose last case jumps into `before_`, and
-    // `after_`. With three slots `select_` is at 0x18 and `after_` at 0x3C. `gap` is what separates the table from `select_`.
+    // `after_`. With three offsets `select_` is at 0x18 and `after_` at 0x3C. `gap` is what separates the table from `select_`.
     static LeadCodeFixture usual(const std::vector<unsigned>& cases = {0, 1, 2}, const std::vector<unsigned>& gap = {})
     {
         const auto entry = static_cast<std::uint32_t>(0x0c + 4 * cases.size() + gap.size());
@@ -64,13 +64,13 @@ struct LeadCodeFixture {
         return f;
     }
     // `select_` at 0 as a build without optimization has it, with the table 0x08 between its code, and `after_` at 0x30.
-    // `slots` are the offsets that the table leads to.
-    static LeadCodeFixture inside(const std::vector<std::uint32_t>& slots = {0x1e, 0x24, 0x2a})
+    // `offsets` are the offsets that the table leads to.
+    static LeadCodeFixture inside(const std::vector<std::uint32_t>& offsets = {0x1e, 0x24, 0x2a})
     {
         LeadCodeFixture f;
         f.name("select_");
         f.code({0x83, 0xf8, 0x02, 0x77, 0x25, 0xeb, 0x0d, 0x90});
-        for (const auto slot : slots) f.address_of(slot);
+        for (const auto slot : offsets) f.address_of(slot);
         f.code({0xc1, 0xe0, 0x02, 0x2e, 0xff, 0xa0}); f.address_of(0x08);
         f.code({0xb8, 5, 0, 0, 0, 0xc3, 0xb8, 7, 0, 0, 0, 0xc3, 0x33, 0xc0, 0xc3, 0x8d, 0x40, 0x00});
         f.name("after_");
@@ -80,7 +80,7 @@ struct LeadCodeFixture {
 
     // `select_` finds its case with `repne scas` in a list of values of `width` bytes, as -os builds have it: `before_`, the
     // list at 0x01, the table with one slot more than the list, `select_` and `after_`. Case n of the source is values[n],
-    // and the list and its slots start with the last one. Slot 0, or the last one of a list of dwords, is for no value.
+    // and the list and its offsets start with the last one. Slot 0, or the last one of a list of dwords, is for no value.
     static LeadCodeFixture searching(unsigned width, const std::vector<std::uint32_t>& values)
     {
         const auto count = static_cast<std::uint32_t>(values.size());

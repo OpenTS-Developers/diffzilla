@@ -1,5 +1,3 @@
-// In front of Qt, whose macros include "slots".
-#include "table_leads_fixture.hpp"
 #include "diff_image_comparison_observer.hpp"
 #include "diff_image_comparison_pool.hpp"
 #include "gui/object_page.hpp"
@@ -8,6 +6,7 @@
 #include "gui_workspace_action_audit.hpp"
 #include "gui_workspace_fixture.hpp"
 #include "output_reads.hpp"
+#include "table_leads_fixture.hpp"
 #include "workspace_figures_fixture.hpp"
 #include <QAction>
 #include <QApplication>
