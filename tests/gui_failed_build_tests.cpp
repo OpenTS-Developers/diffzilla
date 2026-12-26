@@ -468,6 +468,29 @@ class GuiFailedBuildTests final : public QObject
             f.require_place("back");
         });
     }
+    // The Symbol page is not in front when the build ends, so it does not find out itself.
+    void other_pages_name_a_missing_object_while_diffzilla_has_focus()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            f.window->set_size(DiffWorkspace::Project);
+            f.failing();
+            QSignalSpy finished(f.panel, &BuildPanel::finished);
+            f.press(Button::Header);
+            wait_for([&] { ws::active(); return finished.count() == 1; }, "The build did not finish");
+            f.settle();
+            QCOMPARE(f.window->size(), DiffWorkspace::Project);
+            QVERIFY(f.window->findChild<QWidget*>("diffChipStale")->isHidden());
+            const auto* pill = f.window->findChild<QToolButton*>("workspace_diffChipStale");
+            QVERIFY(pill && pill->isVisible());
+            QCOMPARE(pill->text(), QString("one/item.obj: missing"));
+            QVERIFY2(pill->toolTip().contains("missing from your objects folder"), qPrintable(pill->toolTip()));
+            f.window->set_size(DiffWorkspace::Symbol);
+            f.settle();
+            QVERIFY(!pill->isVisible());
+        });
+    }
     void other_pages_do_not_lose_a_missing_object()
     {
         guarded([&] {

@@ -3893,12 +3893,16 @@ void DiffWorkspace::update_pills()
     stale->setProperty("warningPill", true);
     // The Symbol page reads the problem of its object only while it is in front.
     auto unread = symbol_->object_problem_label();
-    if (const auto captured = frame(); unread.isEmpty() && captured && symbol_->has_comparison() && !shown.isEmpty())
-        switch (input_read_problem(*captured, shown["input"].toString(), shown["member_identity"].toString()).kind) {
+    QString unread_reason;
+    if (const auto captured = frame(); unread.isEmpty() && captured && symbol_->has_comparison() && !shown.isEmpty()) {
+        const auto problem = input_read_problem(*captured, shown["input"].toString(), shown["member_identity"].toString());
+        switch (problem.kind) {
         case InputReadProblem::Kind::Missing: unread = "missing"; break;
         case InputReadProblem::Kind::Unreadable: unread = "unreadable"; break;
         default: break;
         }
+        if (!unread.isEmpty()) unread_reason = problem.text;
+    }
     for (auto *chip : status_chips_)
         {
             const auto name = chip->objectName();
@@ -3930,12 +3934,14 @@ void DiffWorkspace::update_pills()
             const bool in_current_header = (size_ == Symbol || size_ == LinkedExe) && chip->isVisibleTo(this) &&
                 name != "diffChipObjectChanged";
             const auto label = object_problem.isEmpty() ? chip->text() : object_problem;
-            const auto words = needs && !chip->isHidden() && !in_current_header &&
+            // The page does not notice the problem while another one is in front, so its chip can still be hidden.
+            const bool unnoticed = !object_problem.isEmpty() && chip->isHidden() && size_ != Symbol;
+            const auto words = needs && (!chip->isHidden() || unnoticed) && !in_current_header &&
                     (name != "diffChipObjectChanged" || unread.isEmpty()) &&
                     (!name.contains("Stale") || (changed.isEmpty() && score_problem.isEmpty()))
                     ? context + label : QString{};
             const bool contextual = !context.isEmpty() && !words.isEmpty();
-            auto tip = chip->toolTip();
+            auto tip = unnoticed ? unread_reason : chip->toolTip();
             if (contextual) {
                 if (!tip.isEmpty() && !Qt::mightBeRichText(tip))
                     tip = "<p>" + tip.toHtmlEscaped() + "</p>";
