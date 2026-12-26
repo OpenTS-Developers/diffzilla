@@ -522,7 +522,7 @@ class GuiFailedBuildTests final : public QObject
         guarded([&] {
             Fixture f;
             f.open();
-            const auto functions = f.summary()["measured"].toObject()["functions"];
+            const QJsonValue functions = f.summary()["measured"].toObject()["functions"];
             QCOMPARE(functions.toInteger(), 2);
             QCOMPARE(f.summary()["measured"].toObject()["confirmed"].toInteger(), 1);
             const auto before = f.summary();
@@ -576,7 +576,7 @@ class GuiFailedBuildTests final : public QObject
             f.settle();
             const auto before = f.row("Entry");
             const auto counts = f.workspace_counts();
-            const auto measured = f.summary()["measured"];
+            const QJsonValue measured = f.summary()["measured"];
             QVERIFY(before["strict_percent"].isDouble());
             f.context->session().delete_symbol("entry");
             f.settle();

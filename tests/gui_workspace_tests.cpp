@@ -5847,7 +5847,13 @@ class GuiWorkspaceTests final : public QObject
             QCOMPARE(rows->count(), count);
             QCOMPARE(list->shown().front().name, QString("RenamedEntry"));
             // A generous bound, for a loaded machine; the measured figures are in the output above.
-            QVERIFY2(pause_scoring < 250, qPrintable(QString::number(pause_scoring)));
+            // Unoptimized code is several times slower.
+#ifdef NDEBUG
+            constexpr qint64 longest_pause = 250;
+#else
+            constexpr qint64 longest_pause = 2500;
+#endif
+            QVERIFY2(pause_scoring < longest_pause, qPrintable(QString::number(pause_scoring)));
         }
         catch (const std::exception &e)
         {
